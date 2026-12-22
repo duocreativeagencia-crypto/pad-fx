@@ -30,6 +30,8 @@ button{font:inherit;color:inherit;-webkit-user-select:none;user-select:none;-web
 .pad{position:relative;border-radius:9px;overflow:hidden;cursor:pointer;touch-action:none;background:radial-gradient(130% 110% at 28% 18%,#2c2c30 0%,#1a1a1c 52%,#111113 100%);box-shadow:inset 0 2px 2px rgba(255,255,255,.07),inset 0 -8px 14px rgba(0,0,0,.65),0 2px 4px rgba(0,0,0,.55);transition:transform .07s}
 .pad::before{content:"";position:absolute;inset:0;opacity:.5;background:repeating-radial-gradient(circle at 30% 30%,rgba(255,255,255,.015) 0 1px,transparent 1px 3px)}
 .pad::after{content:"";position:absolute;inset:0;opacity:0;transition:opacity .45s ease-out;background:radial-gradient(circle at var(--x,50%) var(--y,50%),rgba(255,70,50,.6),rgba(255,40,30,.12) 45%,transparent 70%)}
+.pad{contain:layout paint;will-change:transform}
+.pad::after{will-change:opacity}
 .pad.hit{transform:scale(.982)}
 .pad.hit::after{opacity:1;transition:opacity 0s}
 .pad.on::after{opacity:.55;animation:breathe 2.4s ease-in-out infinite}
@@ -63,7 +65,8 @@ button{font:inherit;color:inherit;-webkit-user-select:none;user-select:none;-web
 
 <main class="device" id="device">
   <div class="pads" id="pads" aria-label="Pads"></div>
-  <div class="brandbar"><span class="brand">PAD<b>·</b>FX</span><span class="sub">SAMPLING PAD</span><button type="button" class="stg" id="stageBtn" aria-haspopup="dialog" aria-label="Modo palco e latência"><i class="bl"></i>PALCO</button><button type="button" class="trig" id="kitTag" aria-haspopup="dialog">WORSHIP</button></div>
+  <div class="brandbar"><span class="brand">PAD<b>·</b>FX</span><span class="sub">SAMPLING PAD</span><button type="button" class="stg" id="stageBtn" aria-haspopup="dialog" aria-label="Modo palco e latência"><i class="bl"></i>PALCO</button><button type="button" class="trig" id="kitTag" aria-haspopup="dialog">WORSHIP</button><button type="button" class="fsb" id="fsBtn" aria-label="Tela cheia só com os pads" title="Tela cheia só com os pads"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+  <div class="fsbar" id="fsbar"><button type="button" class="btn" id="fsPrev" aria-label="Kit anterior">◀</button><button type="button" class="fsk" id="fsKit" aria-label="Escolher kit">WORSHIP</button><button type="button" class="btn" id="fsNext" aria-label="Próximo kit">▶</button><button type="button" class="btn fsx" id="fsExit" aria-label="Sair da tela cheia">✕ SAIR</button></div>
 
 <style>
 .panel{display:grid;gap:12px;padding:12px;border-radius:14px;background:linear-gradient(180deg,#252528,#17171a);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),inset 0 0 0 1px rgba(0,0,0,.7),0 2px 0 rgba(255,255,255,.15);grid-template-areas:"screen" "eq" "knobs" "btns"}
@@ -297,6 +300,17 @@ button{font:inherit;color:inherit;-webkit-user-select:none;user-select:none;-web
 @media (max-width:400px){.brandbar .sub{display:none}}
 /* MODO PALCO: nada que repinte sozinho — o celular só cuida do som */
 body.stage .device::before{display:none}
+.fsb{margin-left:6px;min-width:44px;min-height:40px;border-radius:8px;border:1px solid rgba(0,0,0,.35);background:rgba(0,0,0,.22);color:#fff;display:grid;place-items:center;cursor:pointer;align-self:center}
+.fsbar{display:none}
+body.padonly{padding:0;overflow:hidden;background:#0b0b0c}
+body.padonly .device{max-width:none;width:100vw;height:100vh;height:100dvh;border-radius:0;display:flex;flex-direction:column;gap:6px;padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
+body.padonly .brandbar,body.padonly .panel,body.padonly .hint{display:none!important}
+body.padonly .pads{flex:1;width:100%!important;min-width:0;height:auto;aspect-ratio:auto;max-height:none;margin:0;gap:8px}
+body.padonly .pads .pad .pname{font-size:clamp(12px,1.8vw,20px)!important;bottom:12px;left:14px}
+body.padonly .fsbar{display:flex;gap:8px;align-items:stretch;height:44px;flex:none}
+.fsbar .btn{min-height:44px;padding:0 16px;font-size:13px}
+.fsk{flex:1;min-width:0;border-radius:6px;border:1px solid #0a0a0b;background:linear-gradient(180deg,#5f7cff,#2c45e0);color:#eaf1ff;font:800 15px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fsx{background:linear-gradient(#3b3b40,#25252a)}
 body.stage .pad{transition:none;contain:layout paint}
 body.stage .pad.hit{transform:none}
 body.stage .pad::after{transition:none;background:rgba(255,60,40,.38)}
@@ -358,14 +372,15 @@ const KEYS=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const rootOf=k=>130.81*Math.pow(2,k/12);
 
 /* ---------- estado ---------- */
-const S={kit:0,bpm:72,fx:{rev:true,dly:false,flt:true},k:{master:.8,delay:.35,click:.6,c1:.4,c2:.5},rev:2,bar:0,key:0,eq:{},engine:'worklet'};
+const S={kit:0,bpm:72,fx:{rev:true,dly:false,flt:true},k:{master:.8,delay:.35,click:.6,c1:.4,c2:.5},rev:2,bar:0,key:0,eq:{},engine:'nodes',engMig:0,padonly:false};
 try{const sv=JSON.parse(localStorage.getItem('padfx')||'{}');for(const k in sv){if(typeof sv[k]==='object'&&S[k]&&typeof S[k]==='object')Object.assign(S[k],sv[k]);else if(k in S)S[k]=sv[k];}}catch(e){}
 const save=()=>{try{localStorage.setItem('padfx',JSON.stringify(S));}catch(e){}};
 // WORKLET: motor do toque. 'worklet' (padrão) = 1 AudioWorkletNode fixo toca os sons pré-renderizados; 'nodes' = o motor de antes
 // (1 AudioBufferSourceNode por toque). Sem suporte a AudioWorklet (ou se o módulo não carregar) o app usa 'nodes' sozinho.
 // Trocar: abrir com ?motor=nodes ou ?motor=worklet (fica salvo).
+if(S.engMig!==2){S.engine='nodes';S.engMig=2;} // v7: travadas em tablet Android -> padrão volta pro motor de nós (o WORKLET continua no painel PALCO)
 try{const m=new URLSearchParams(location.search).get('motor');if(m==='nodes'||m==='worklet')S.engine=m;}catch(e){}
-if(S.engine!=='nodes')S.engine='worklet';
+if(S.engine!=='worklet')S.engine='nodes';
 let edit=false,sel=-1,clickOn=false;
 
 /* ---------- áudio: base ---------- */
@@ -1393,7 +1408,7 @@ function preNext(){
   return null;
 }
 // espera a thread ficar livre: nenhum toque nos últimos 200 ms e (se houver) requestIdleCallback
-function preIdle(){return new Promise(res=>{const go=()=>{const w=PRE.lastTap+200-performance.now();if(w>0)return setTimeout(go,w+5);
+function preIdle(){return new Promise(res=>{const go=()=>{const w=PRE.lastTap+1200-performance.now();if(w>0)return setTimeout(go,w+5);
   if(window.requestIdleCallback)requestIdleCallback(()=>res(),{timeout:250});else setTimeout(res,16);};go();});}
 async function preLoop(){
   PRE.timer=0;if(PRE.busy)return;PRE.busy=true;
@@ -1500,7 +1515,7 @@ function renderPads(){
     el.classList.toggle('eqd',!!S.eq[pid(S.kit,i)]);
   });
   eqRender();
-  $('#kitTag').textContent=KITS[S.kit].name;
+  $('#kitTag').textContent=KITS[S.kit].name;{const fk=document.getElementById('fsKit');if(fk)fk.textContent=KITS[S.kit].name;}
   $('#kitTag').setAttribute('aria-label',`Kit ${S.kit+1}: ${KITS[S.kit].name} · escolher kit`);
 }
 
@@ -1860,8 +1875,31 @@ function powerOn(){
   $('#power').classList.add('off');
   if(first){lcdFlash('PRONTO','TOQUE NOS PADS',1400);loadStored();preKick(60);} // LATÊNCIA: pré-render começa ao ligar
   palcoOn(); // PALCO: tela ligada + vigia do áudio
+  if(S.padonly)fsEnter(); // volta direto na tela cheia se foi assim que ficou
 }
 $('#powerBtn').addEventListener('click',powerOn);
+/* ---------- TELA CHEIA: só os pads (tablet/celular no palco) ---------- */
+const fsIframe=(()=>{try{return window.self!==window.top;}catch(e){return true;}})(); // no iframe do claude.ai o fullscreen pode ser negado: o modo só-pads funciona igual
+let fsStage=null;
+function fsEnter(){
+  document.body.classList.add('padonly');S.padonly=true;save();
+  if(!S.stage){fsStage=false;stageSet(true,true);} // tela cheia já liga o MODO PALCO (desliga brilhos/animações)
+  const el=document.documentElement,rf=el.requestFullscreen||el.webkitRequestFullscreen;
+  if(rf&&!(document.fullscreenElement||document.webkitFullscreenElement)){try{const r=rf.call(el,{navigationUI:'hide'});if(r&&r.catch)r.catch(()=>{});}catch(e){}}
+}
+function fsExit(){
+  document.body.classList.remove('padonly');S.padonly=false;save();
+  if(fsStage===false){stageSet(false,true);fsStage=null;}
+  const xf=document.exitFullscreen||document.webkitExitFullscreen;
+  if(xf&&(document.fullscreenElement||document.webkitFullscreenElement)){try{const r=xf.call(document);if(r&&r.catch)r.catch(()=>{});}catch(e){}}
+}
+$('#fsBtn').addEventListener('click',()=>{if(!ctx)powerOn();fsEnter();});
+$('#fsExit').addEventListener('click',fsExit);
+$('#fsPrev').addEventListener('click',()=>changeKit(-1));$('#fsNext').addEventListener('click',()=>changeKit(1));
+$('#fsKit').addEventListener('click',()=>$('#kitTag').click());
+// gesto de voltar do Android sai do fullscreen do navegador: aí a tela só-pads também fecha
+['fullscreenchange','webkitfullscreenchange'].forEach(ev=>document.addEventListener(ev,()=>{if(!(document.fullscreenElement||document.webkitFullscreenElement)&&document.body.classList.contains('padonly')&&!fsIframe)fsExit();}));
+if(S.padonly)document.body.classList.add('padonly');
 // iOS/Android: depois de ligação, tela bloqueada ou troca de app o contexto fica "suspended"/"interrupted".
 // pointerdown de toque não conta como gesto no iOS/Chrome; touchend/pointerup/click contam — tenta retomar em todos.
 const wake=()=>{if(ctx&&ctx.state!=='running'){resumeCtx();unlockBuf();}};
