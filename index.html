@@ -63,7 +63,7 @@ button{font:inherit;color:inherit;-webkit-user-select:none;user-select:none;-web
 
 <main class="device" id="device">
   <div class="pads" id="pads" aria-label="Pads"></div>
-  <div class="brandbar"><span class="brand">PAD<b>·</b>FX</span><span class="sub">SAMPLING PAD</span><button type="button" class="trig" id="kitTag" aria-haspopup="dialog">WORSHIP</button></div>
+  <div class="brandbar"><span class="brand">PAD<b>·</b>FX</span><span class="sub">SAMPLING PAD</span><button type="button" class="stg" id="stageBtn" aria-haspopup="dialog" aria-label="Modo palco e latência"><i class="bl"></i>PALCO</button><button type="button" class="trig" id="kitTag" aria-haspopup="dialog">WORSHIP</button></div>
 
 <style>
 .panel{display:grid;gap:12px;padding:12px;border-radius:14px;background:linear-gradient(180deg,#252528,#17171a);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),inset 0 0 0 1px rgba(0,0,0,.7),0 2px 0 rgba(255,255,255,.15);grid-template-areas:"screen" "eq" "knobs" "btns"}
@@ -95,7 +95,7 @@ button{font:inherit;color:inherit;-webkit-user-select:none;user-select:none;-web
   <div class="panel">
     <section class="screen">
       <div class="lcd" id="lcd" role="button" tabindex="0" aria-label="Visor · toque para escolher o kit" aria-haspopup="dialog">
-        <div class="ltop"><span id="lTop">KIT 001</span><span id="lBeat"></span><span class="lkits" aria-hidden="true">KITS ▾</span></div>
+        <div class="ltop"><span id="lTop">KIT 001</span><span id="lBeat"></span><span class="lkits" aria-hidden="true">KITS ▾</span><span class="lwk" id="lWake" hidden title="Tela fica ligada enquanto o pad está ligado">TELA</span></div>
         <div class="lbig" id="lBig">PAD FX</div>
         <div class="lmid" id="lMid">TOQUE EM LIGAR</div>
         <div class="ltabs" id="lTabs"><span></span><span></span><span></span></div>
@@ -280,6 +280,69 @@ button{font:inherit;color:inherit;-webkit-user-select:none;user-select:none;-web
 </div>
 <input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.ogg,.oga,.opus,.flac,.aif,.aiff,.caf,.webm" hidden>
 <input type="file" id="fileBk" hidden>
+<style>
+/* ---------- PALCO: modo palco, tela ligada, painel de latência ---------- */
+/* a tela de LIGAR some de verdade depois do fade: senão o blur de tela cheia (backdrop-filter) continua na árvore, por cima dos pads */
+.power.off{visibility:hidden;transition:opacity .35s,visibility 0s linear .35s}
+/* dedo no vão entre dois pads também não vira rolagem/pinça (2 dedos = 2 pads, sempre) */
+#pads{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.stg{position:relative;flex:none;margin:-10px 0 -10px auto;padding:12px 8px 3px;min-height:34px;border-radius:6px;border:1px solid rgba(0,0,0,.35);cursor:pointer;touch-action:manipulation;background:rgba(0,0,0,.18);color:#fff;font:800 9px/1 system-ui,sans-serif;letter-spacing:.08em}
+.stg .bl{position:absolute;top:4px;left:50%;width:14px;height:3px;margin-left:-7px;border-radius:2px;background:#3d0c09}
+.stg.on{background:#1a1a1c;border-color:#000;color:#ff8a80}
+.stg.on .bl{background:var(--glow);box-shadow:0 0 7px var(--glow)}
+.stg:focus-visible{outline:2px solid #ffd3cd;outline-offset:1px}
+.stg+.trig{margin-left:2px}
+.lwk{padding:0 3px;border-radius:2px;background:#eaf1ff;color:#2238c8;text-shadow:none;font-size:8px;line-height:13px;font-weight:800;letter-spacing:.06em}
+.lwk[hidden]{display:none}
+@media (max-width:400px){.brandbar .sub{display:none}}
+/* MODO PALCO: nada que repinte sozinho — o celular só cuida do som */
+body.stage .device::before{display:none}
+body.stage .pad{transition:none;contain:layout paint}
+body.stage .pad.hit{transform:none}
+body.stage .pad::after{transition:none;background:rgba(255,60,40,.38)}
+body.stage .pad.on::after{animation:none;opacity:.5}
+body.stage .pad.hit .led,body.stage .pad.on .led{box-shadow:none}
+body.stage .btn.blink .bl{animation:none}
+body.stage .knob.big .ring{filter:none}
+body.stage .lcd{contain:layout paint}
+body.stage .meter{visibility:hidden}
+/* painel MODO PALCO · LATÊNCIA (mesmo visual da lista de kits) */
+.plb{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding:10px 12px 12px;display:grid;gap:10px;font-size:12px;line-height:1.35}
+.plt{display:flex;align-items:center;gap:12px;width:100%;min-height:54px;padding:8px 12px;border-radius:8px;border:2px solid #eaf1ff;background:rgba(0,0,40,.3);color:#eaf1ff;font-weight:800;font-size:16px;line-height:1.1;font-family:inherit;letter-spacing:.06em;cursor:pointer;text-align:left;touch-action:manipulation}
+.plt i{flex:none;width:18px;height:18px;border-radius:50%;background:#1d2a7a;box-shadow:inset 0 1px 2px rgba(0,0,0,.6)}
+.plt[aria-pressed="true"]{background:#eaf1ff;color:#2238c8}
+.plt[aria-pressed="true"] i{background:var(--glow);box-shadow:0 0 9px var(--glow)}
+.plt small{display:block;margin-top:3px;font-size:10px;font-weight:600;letter-spacing:.02em;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;opacity:.85}
+.plt:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.pls{font-size:11px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;padding:8px 10px;border-radius:6px;background:rgba(0,0,40,.25);border:1px solid rgba(234,241,255,.25)}
+.pls dt{opacity:.8;white-space:nowrap}.pls dd{text-align:right;font-weight:800;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pls .tot{grid-column:1/-1;margin-top:4px;padding-top:5px;border-top:1px solid rgba(234,241,255,.3);font-weight:800;text-align:center}
+.plh{font-size:11px;font-weight:800;letter-spacing:.1em;margin-bottom:-4px}
+.pld{margin:0;padding-left:18px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:12px;line-height:1.45}
+.pld li{margin:2px 0}.pld b{color:#fff}
+@media (orientation:landscape) and (max-height:540px){.plt{min-height:44px;font-size:14px}.plb{padding:8px 10px;gap:8px}}
+@media (min-width:640px){.plb{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.plb>.plt,.plb>.plnote{grid-column:1/-1}}
+</style>
+<div class="kb" id="pl" hidden role="dialog" aria-modal="true" aria-labelledby="plT">
+  <div class="kbbox">
+    <div class="kbh"><span id="plT">MODO PALCO · LATÊNCIA</span><button type="button" class="kbx" id="plX" aria-label="Fechar">✕</button></div>
+    <div class="plb">
+      <button type="button" class="plt" id="plTog" aria-pressed="false"><i></i><span><span id="plTogT">MODO PALCO: DESLIGADO</span><small>Desliga medidor, brilhos, animações e o texto do visor a cada toque: o celular só cuida do som.</small></span></button>
+      <div><div class="plh">AGORA</div><dl class="pls" id="plS"></dl></div>
+      <div><div class="plh">DICAS PRA TOCAR SEM ATRASO</div>
+        <ol class="pld">
+          <li><b>Fone com fio, cabo na mesa ou interface de áudio USB.</b> Nunca Bluetooth: ele soma uns 150–250 ms (o pad fica impossível de tocar no tempo).</li>
+          <li><b>Desligue a economia de bateria</b> (e, se der, deixe no carregador): ela segura o processador.</li>
+          <li><b>Feche os outros apps</b> e ponha em <b>modo avião</b> (Wi-Fi desligado) durante o culto.</li>
+          <li><b>Abra pelo ícone do app instalado</b>, não pela aba do navegador.</li>
+          <li><b>Ligue o MODO PALCO</b> antes de começar.</li>
+          <li>Ligue o pad 1 minuto antes e passe pelos kits que vai usar.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
 
 <script>
 {
@@ -387,6 +450,7 @@ function initAudio(){
   // click passa pelo limitador (antes somava direto na saída e estourava junto com bumbo no tempo 1); .7 compensa o ganho da curva
   clickG=G(.5);const clkIn=G(.7);chain(clickG,clkIn,limIn);
   try{if(!(window.OfflineAudioContext&&ctx instanceof OfflineAudioContext))ctx.addEventListener('statechange',onCtxState);}catch(e){}
+  palcoAudio(); // PALCO: mantém a saída de áudio acordada (sinal inaudível)
   applyAll();meterLoop();
 }
 // joelho suave de ordem 4: ganho 1,43x em nível baixo (igual ao antigo tanh), sem degrau até 2x de entrada, teto .97
@@ -1269,13 +1333,19 @@ function lcdRender(){
   $('#bEdit').classList.toggle('on',edit);$('#bEdit').classList.toggle('blink',edit);
 }
 function softLbl(a){document.querySelectorAll('[data-s]').forEach((b,i)=>{b.setAttribute('aria-label',a[i]);b.title=a[i];});}
-function lcdFlash(big,mid,ms=1000){$('#lBig').textContent=big;$('#lMid').textContent=mid;clearTimeout(lcdT);lcdT=setTimeout(lcdRender,ms);}
-let lvl=0;
+function lcdFlash(big,mid,ms=1000){if(S.stage&&typeof mid==='string'&&mid.startsWith('PAD ')&&mid.includes(' · VEL '))return; // PALCO: toque de pad não mexe no visor
+  $('#lBig').textContent=big;$('#lMid').textContent=mid;clearTimeout(lcdT);lcdT=setTimeout(lcdRender,ms);}
+let lvl=0,meterRaf=0,meterStep=null;
+// PALCO: só mexe no DOM quando a barra muda de verdade (em silêncio = 0 escrita/quadro, antes era estilo+layout a cada quadro)
+// e o MODO PALCO desliga o loop inteiro (meterKick religa)
 function meterLoop(){
-  const buf=new Float32Array(analyser.fftSize),m=$('#meter');
-  const step=()=>{analyser.getFloatTimeDomainData(buf);let s=0;for(let i=0;i<buf.length;i++)s+=buf[i]*buf[i];const r=Math.sqrt(s/buf.length),db=20*Math.log10(r+1e-6);lvl=Math.max(clamp((db+48)/48,0,1),lvl*.9);m.style.height=lvl*100+'%';requestAnimationFrame(step);};
-  step();
+  const buf=new Float32Array(analyser.fftSize),m=$('#meter');let shown=-1;
+  meterStep=()=>{meterRaf=0;if(S.stage){lvl=0;if(shown!==0){m.style.height='0%';shown=0;}return;}
+    analyser.getFloatTimeDomainData(buf);let s=0;for(let i=0;i<buf.length;i++)s+=buf[i]*buf[i];const r=Math.sqrt(s/buf.length),db=20*Math.log10(r+1e-6);lvl=Math.max(clamp((db+48)/48,0,1),lvl*.9);
+    const h=lvl<.01?0:Math.round(lvl*100);if(h!==shown){m.style.height=h+'%';shown=h;}meterRaf=requestAnimationFrame(meterStep);};
+  meterStep();
 }
+function meterKick(){if(meterStep&&!meterRaf&&!S.stage)meterRaf=requestAnimationFrame(meterStep);}
 
 /* ---------- knobs ---------- */
 const pct=v=>Math.round(v*100)+'%';
@@ -1597,6 +1667,7 @@ function powerOn(){
   resumeCtx();unlockBuf();
   $('#power').classList.add('off');
   if(first){lcdFlash('PRONTO','TOQUE NOS PADS',1400);loadStored();preKick(60);} // LATÊNCIA: pré-render começa ao ligar
+  palcoOn(); // PALCO: tela ligada + vigia do áudio
 }
 $('#powerBtn').addEventListener('click',powerOn);
 // iOS/Android: depois de ligação, tela bloqueada ou troca de app o contexto fica "suspended"/"interrupted".
@@ -1610,6 +1681,103 @@ function onCtxState(){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ctx&&ctx.state!=='running')resumeCtx();});
 window.addEventListener('pageshow',()=>{if(ctx&&ctx.state!=='running')resumeCtx();});
+
+/* ---------- PALCO: áudio acordado, tela ligada, MODO PALCO e painel de latência ---------- */
+// MODO PALCO fica salvo em S (localStorage 'padfx' pelo save()); lido aqui p/ não mexer na linha do S
+try{const sv=JSON.parse(localStorage.getItem('padfx')||'{}');S.stage=sv.stage===true;}catch(e){S.stage=false;}
+// 1) saída de áudio acordada: muitos Androids (e o Chrome, depois de um tempo de silêncio TOTAL) desligam a saída de som;
+// o próximo toque paga 100 ms ou mais pra ela "acordar" (ou some). Um nível contínuo de 2^-14 (≈ −84 dBFS, ~2 passos de 16 bits,
+// corrente contínua = inaudível) direto na saída: não é zero exato, então nada o trata como silêncio. Custo: 1 nó, sem cálculo.
+const KEEP=1/16384;let keepN=null;
+function palcoAudio(){
+  if(!ctx||keepN||(window.OfflineAudioContext&&ctx instanceof OfflineAudioContext))return; // render offline das ferramentas: fica exato
+  try{
+    if(ctx.createConstantSource){keepN=ctx.createConstantSource();keepN.offset.value=KEEP;}
+    else{const b=ctx.createBuffer(1,128,ctx.sampleRate);b.getChannelData(0).fill(KEEP);keepN=ctx.createBufferSource();keepN.buffer=b;keepN.loop=true;keepN.offset=null;}
+    keepN.connect(ctx.destination);keepN.start();
+  }catch(e){keepN=null;}
+}
+function keepLevel(on){try{if(keepN&&keepN.offset)keepN.offset.setValueAtTime(on?KEEP:0,ctx.currentTime);}catch(e){}} // app escondido: libera a saída (bateria)
+// 2) tela sempre ligada enquanto o pad está ligado (Screen Wake Lock). Sem suporte ou dentro de iframe: segue sem, calado.
+let wl=null,wlSt='',wlTry=0;
+async function wakeLockOn(){
+  if(!ctx||document.hidden)return;if(wl&&!wl.released)return;
+  if(!('wakeLock' in navigator)){wlSt='sem';palcoInd();return;}
+  if(wlSt==='bloq'&&performance.now()-wlTry<10000)return;wlTry=performance.now();
+  try{const l=await navigator.wakeLock.request('screen');wl=l;wlSt='on';l.addEventListener('release',()=>{if(wl===l){wl=null;wlSt='off';palcoInd();}});}
+  catch(e){wl=null;wlSt='bloq';}
+  palcoInd();
+}
+function palcoInd(){const w=$('#lWake');if(w)w.hidden=wlSt!=='on';if(!$('#pl').hidden)plRender();}
+// 3) vigia: áudio sempre 'running' (Android/Chrome pode suspender ao voltar de outro app, ligação, tela bloqueada)
+let palcoT=0;
+function palcoOn(){
+  wakeLockOn();keepLevel(!document.hidden);
+  if(!palcoT)palcoT=setInterval(()=>{if(document.hidden||!ctx)return;if(ctx.state==='suspended')resumeCtx();if(wlSt!=='on')wakeLockOn();},3000);
+}
+const palcoVis=()=>{if(!ctx)return;keepLevel(!document.hidden);if(!document.hidden){if(ctx.state!=='running')resumeCtx();wakeLockOn();meterKick();}};
+document.addEventListener('visibilitychange',palcoVis);window.addEventListener('pageshow',palcoVis);window.addEventListener('focus',palcoVis);
+// wake lock que caiu (economia de bateria) volta no próximo toque
+document.addEventListener('pointerup',()=>{if(ctx&&wlSt!=='on'&&wlSt!=='sem')wakeLockOn();},{capture:true,passive:true});
+// 4) tempo de cada toque na thread principal: captura em #pads (antes do handler do pad) e bolha em #pads (depois dele)
+const TT=[];let tt0=0,ttq=0;
+{const pe=$('#pads');
+  pe.addEventListener('pointerdown',e=>{tt0=performance.now();const q=tt0-e.timeStamp;ttq=q>=0&&q<5000?q:0;},{capture:true,passive:true});
+  pe.addEventListener('pointerdown',()=>{if(!tt0)return;TT.push([ttq,performance.now()-tt0]);if(TT.length>40)TT.shift();tt0=0;},{passive:true});}
+// 5) MODO PALCO
+function stageSet(on,quiet){
+  S.stage=!!on;document.body.classList.toggle('stage',S.stage);
+  const b=$('#stageBtn');b.classList.toggle('on',S.stage);b.setAttribute('aria-label','Modo palco '+(S.stage?'ligado':'desligado')+' · latência');
+  if(S.stage)lvl=0;else meterKick();
+  if(!quiet){save();lcdFlash('MODO PALCO',S.stage?'LIGADO · SÓ O SOM':'DESLIGADO',1200);}
+  if(!$('#pl').hidden)plRender();
+}
+stageSet(S.stage,true);
+// 6) painel MODO PALCO · LATÊNCIA (botão PALCO na faixa da marca)
+const pl=$('#pl');let plFrom=null,plTi=0;
+const ms=v=>(typeof v==='number'&&isFinite(v))?(v*1000).toFixed(1).replace('.',',')+' ms':'não informado';
+const ms1=v=>v.toFixed(1).replace('.',',')+' ms';
+const med=a=>{const b=[...a].sort((x,y)=>x-y);return b.length?b[b.length>>1]:0;};
+function plRender(){
+  const tog=$('#plTog');tog.setAttribute('aria-pressed',String(S.stage));$('#plTogT').textContent='MODO PALCO: '+(S.stage?'LIGADO':'DESLIGADO');
+  const st={running:'RODANDO',suspended:'PAUSADO (toque num pad)',interrupted:'INTERROMPIDO (toque num pad)',closed:'FECHADO'};
+  const wls={on:'LIGADA',off:'SOLTA (volta no próximo toque)',bloq:'BLOQUEADA AQUI (abra pelo app)',sem:'SEM SUPORTE NESTE NAVEGADOR','':'—'};
+  const R=[];
+  if(!ctx)R.push(['Áudio','DESLIGADO (toque em LIGAR)']);
+  else{
+    const sr=ctx.sampleRate,bl=ctx.baseLatency,ol=ctx.outputLatency;
+    R.push(['Áudio',st[ctx.state]||String(ctx.state).toUpperCase()]);
+    R.push(['Taxa',sr+' Hz · bloco '+ms1(128/sr*1000)]);
+    R.push(['Buffer do navegador',ms(bl)]);
+    R.push(['Saída do aparelho',ms(ol)]);
+    R.push(['Saída acordada',keepN?'SIM':'NÃO']);
+    if(ol>.09)R.push(['ATENÇÃO','SAÍDA LENTA: FONE BLUETOOTH? USE CABO']);
+  }
+  R.push(['Tela sempre ligada',wls[wlSt]||wlSt]);
+  let tot=null;
+  if(TT.length){const q=TT.map(x=>x[0]),h=TT.map(x=>x[1]);
+    R.push(['Toque esperando o app',ms1(med(q))+' (pior '+ms1(Math.max(...q))+')']);
+    R.push(['Toque processando',ms1(med(h))+' (pior '+ms1(Math.max(...h))+')']);
+    R.push(['Toques medidos',String(TT.length)]);
+    if(ctx){const a=(ctx.baseLatency||0)+(ctx.outputLatency||0);tot=med(q)+med(h)+a*1000+64/ctx.sampleRate*1000;}
+  }else R.push(['Toques medidos','toque uns pads e volte aqui']);
+  const dl=$('#plS');dl.textContent='';
+  for(const[k,v]of R){const t=document.createElement('dt'),d=document.createElement('dd');t.textContent=k;d.textContent=v;dl.append(t,d);}
+  const tt=document.createElement('dd');tt.className='tot';
+  tt.textContent=tot!=null?'Do app até o som: ≈ '+ms1(tot)+(ctx&&ctx.outputLatency?'':' + saída do aparelho')+' (+ ~10–30 ms da própria tela de toque)':'Total aparece depois de tocar uns pads';
+  dl.append(tt);
+}
+function plOpen(){if(!pl.hidden)return;plFrom=document.activeElement;plRender();pl.hidden=false;$('#plTog').focus({preventScroll:true});clearInterval(plTi);plTi=setInterval(plRender,700);}
+function plClose(){if(pl.hidden)return;pl.hidden=true;clearInterval(plTi);plTi=0;if(plFrom&&plFrom.focus&&plFrom!==document.body)plFrom.focus({preventScroll:true});plFrom=null;}
+$('#stageBtn').addEventListener('click',e=>{plOpen();});
+$('#plX').addEventListener('click',plClose);
+$('#plTog').addEventListener('click',()=>stageSet(!S.stage));
+pl.addEventListener('click',e=>{if(e.target===pl)plClose();});
+// teclado com o painel aberto: Esc fecha, Tab circula dentro; nada vaza pros atalhos dos pads
+document.addEventListener('keydown',e=>{if(pl.hidden)return;e.stopImmediatePropagation();
+  if(e.key==='Escape'){e.preventDefault();plClose();return;}
+  if(e.key==='Tab'){const f=[$('#plX'),$('#plTog')],a=f.indexOf(document.activeElement);e.preventDefault();f[(a+(e.shiftKey?-1:1)+f.length)%f.length].focus();}
+},{capture:true});
 
 renderPads();lcdRender();
 const host=location.hostname;

@@ -37,6 +37,7 @@ O Pad FX tem 11 kits de 9 pads. Todos os sons são sintetizados no próprio nave
 - **START/STOP:** metrônomo. **TAP** marca o tempo e **BPM −/+** ajusta (segurar acelera).
 - O segundo botão abaixo do display escolhe o **TOM** da música (os sons afinados seguem o tom) e o terceiro muda o compasso (4/4, 3/4, 6/8).
 - **PARAR:** silêncio total: corta todos os pads, os loops e também o fim do reverb e as repetições do delay.
+- **PALCO** (ao lado do nome do kit): abre o painel do **MODO PALCO** (deixa o app mais leve pra tocar ao vivo) e mostra a latência. Veja [Latência](#latência-atraso-do-toque).
 - Os knobs giram arrastando pra cima ou pra baixo. Dois toques voltam ao padrão.
 - A batida no centro do pad sai mais forte que na borda.
 
@@ -100,7 +101,7 @@ Tu só precisa de uma conta grátis no GitHub. Dá pra fazer tudo pelo navegador
 
 Envie os arquivos novos do mesmo jeito (**Add file → Upload files**, eles substituem os antigos) e aperte **Commit changes**. Em 1 ou 2 minutos o site atualiza. Quem já instalou recebe a versão nova na próxima vez que abrir o app com internet (às vezes precisa fechar e abrir de novo). Teus samples e ajustes **não** se perdem na atualização.
 
-Quem mexe no código: ao mudar os arquivos, troque o número em `const CACHE = 'padfx-v3'` dentro do `sw.js` (v4, v5…) pra garantir que o cache antigo seja apagado.
+Quem mexe no código: ao mudar os arquivos, troque o número em `const CACHE = 'padfx-v4'` dentro do `sw.js` (v5, v6…) pra garantir que o cache antigo seja apagado.
 
 ---
 
@@ -129,6 +130,41 @@ Latência é o tempo entre bater no pad e o som sair. Pra tocar no tempo:
 - **Instale o app** na tela inicial (passo a passo acima) e abra pelo ícone: roda em tela cheia e mais leve que dentro do navegador.
 - **Feche os outros apps** antes do culto (principalmente os que tocam áudio ou vídeo).
 - **Tire o celular da economia de bateria** e deixe o brilho/tela ligados: no modo economia o celular segura o processador e o som pode atrasar ou picotar.
+- **Ligue o pad 1 minuto antes** e passe pelos kits que vai usar no culto.
+
+### MODO PALCO (botão **PALCO**, ao lado do nome do kit)
+
+Toque em **PALCO** pra abrir o painel e ligue **MODO PALCO**. O LED do botão acende e o botão fica escuro: assim dá pra ver de longe que está ligado. Ele fica salvo, então na próxima vez já abre ligado.
+
+Com o MODO PALCO ligado, o app para de gastar o celular com enfeite e cuida só do som:
+
+- o medidor de volume do visor para;
+- os brilhos, o "respirar" dos pads em loop e o pisca-pisca dos botões param (o pad ainda acende quando você bate);
+- o visor não troca o texto a cada batida (o nome do kit fica parado).
+
+Em teste com o processador do celular simulado 4× mais lento, a batida passou a esperar bem menos pra ser atendida: de ~40–90 ms para ~11–15 ms (mediana). Use sempre no culto.
+
+### O que o app já faz sozinho
+
+- **Saída de som sempre acordada.** Muitos Androids "desligam" a saída de som depois de alguns segundos de silêncio, e aí a primeira batida depois de uma pausa sai atrasada ou some. Com o pad ligado, o app manda um sinal tão baixinho que ninguém ouve (−84 dB), só pra saída não dormir. Quando você sai do app, ele para esse sinal, pra não gastar bateria.
+- **Tela sempre ligada.** Enquanto o pad está ligado, a tela não apaga sozinha. Quando isso está valendo, aparece **TELA** no canto do visor. Em navegador sem suporte (ou com o app aberto dentro de outro site) não aparece: aí aumente o tempo de tela nas configurações do celular.
+- **Som que pausou volta sozinho.** Se o celular pausar o áudio (ligação, tela bloqueada, troca de app), o app tenta retomar ao voltar e a cada 3 segundos. Se mesmo assim ficar mudo, toque num pad.
+- **Dois dedos ao mesmo tempo** (bumbo + prato) tocam os dois pads na hora, inclusive se um dedo cair no vão entre os pads. Segurar o dedo no pad não abre menu nem seleciona texto.
+
+### Painel de latência (botão **PALCO**)
+
+O mesmo painel mostra, ao vivo:
+
+| Linha | O que é |
+|---|---|
+| Áudio | Se o som está rodando ou pausado |
+| Taxa | Qualidade do áudio do aparelho (ex.: 48000 Hz) e o tamanho de cada pedacinho de som que o navegador manda |
+| Buffer do navegador / Saída do aparelho | Atraso que o próprio navegador e o celular colocam até o som sair. Alguns celulares não informam o segundo |
+| Tela sempre ligada | Se a trava de tela está valendo |
+| Toque esperando o app / processando | Quanto cada batida esperou e quanto o app levou pra disparar o som (média das últimas batidas e a pior) |
+| Do app até o som | Soma aproximada de tudo acima. A própria tela de toque do celular ainda soma uns 10–30 ms, que nenhum app consegue medir |
+
+Se aparecer **SAÍDA LENTA: FONE BLUETOOTH?**, o som está indo por um caminho muito lento (quase sempre Bluetooth). Troque por cabo.
 
 ---
 
