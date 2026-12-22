@@ -366,7 +366,23 @@ function initAudio(){
   // limitador suave: mesmo ganho do antigo em nível normal (~1,43x), mas a curva cobre até 2x de entrada
   // (antes tudo acima de 1,0 virava corte reto = estalo em padrão denso) e teto em .97. SEM oversample: o filtro de
   // reamostragem do '2x' gerava overshoot acima de 1,0 nos transientes (a curva já é suave, não precisa)
-  const limIn=G(.5),lim=ctx.createWaveShaper();lim.curve=limCurve();lim.oversample='none';chain(masterG,comp,limIn,lim,ctx.destination);
+  // LATÊNCIA: master com 0 ms de atraso (antes: 8,7 ms = 6 ms do pre-delay fixo do DynamicsCompressor + 2,7 ms do oversample 2x do limitador).
+  // O compressor (mesmos parâmetros) agora só ESCUTA: recebe max(|L|,|R|) (o mesmo que o detector dele usaria) e um canal auxiliar
+  // constante; a saída desse canal = constante × ganho do compressor (com o ganho de compensação dele). Esse ganho multiplica o sinal
+  // ORIGINAL (vca), sem passar pela linha de atraso. Diferença: sem os 6 ms de "olhar à frente" — o 1º instante do ataque passa e o
+  // limitador suave segura o pico. Limitador sem oversample (curva suave, quase linear no nível normal).
+  const limIn=G(.5),lim=ctx.createWaveShaper();lim.curve=limCurve();lim.oversample='none';
+  const abs=()=>{const w=ctx.createWaveShaper(),n=4097,c=new Float32Array(n);for(let i=0;i<n;i++)c[i]=Math.abs(i/(n-1)*2-1);w.curve=c;return w;}; // |x| exato, sem atraso
+  const vca=G(0),sp=ctx.createChannelSplitter(2),inL=G(1/16),inR=G(1/16),aL=abs(),aR=abs(),sum=G(8),dif=G(1),neg=G(-1),aD=abs(),half=G(8),det=G(1);
+  masterG.connect(sp);sp.connect(inL,0);sp.connect(inR,1);chain(inL,aL);chain(inR,aR); // ÷16: a curva |x| cobre picos até ±16
+  aL.connect(sum);aR.connect(sum);aL.connect(dif);chain(aR,neg,dif);chain(dif,aD,half);sum.connect(det);half.connect(det); // det = (|L|+|R|)/2 + ||L|-|R||/2 = max(|L|,|R|)
+  const mg=ctx.createChannelMerger(2),dcB=ctx.createBuffer(1,128,ctx.sampleRate),dc=ctx.createBufferSource();dcB.getChannelData(0).fill(1/1024);
+  dc.buffer=dcB;dc.loop=true;det.connect(mg,0,0);dc.connect(mg,0,1);dc.start(0); // canal 2 = constante 1/1024 (-60 dB, não mexe na detecção)
+  const gs=ctx.createChannelSplitter(2),gk=G(1024);chain(mg,comp,gs);gs.connect(gk,1);gk.connect(vca.gain); // ganho do compressor -> vca
+  // nos primeiros 6 ms a linha de atraso interna do compressor ainda está vazia (canal auxiliar = 0): usa o ganho com que o
+  // compressor começa (medido: ≈0,44; ele sobe sozinho até o ganho de repouso em ~150 ms, igual antes) — o 1º toque, o que liga o app, não sai mudo
+  {const t0=ctx.currentTime;vca.gain.setValueAtTime(.44,t0);vca.gain.setValueAtTime(0,t0+.006);}
+  chain(masterG,vca,limIn,lim,ctx.destination);
   analyser=ctx.createAnalyser();analyser.fftSize=1024;lim.connect(analyser);
   // click passa pelo limitador (antes somava direto na saída e estourava junto com bumbo no tempo 1); .7 compensa o ganho da curva
   clickG=G(.5);const clkIn=G(.7);chain(clickG,clkIn,limIn);
@@ -964,10 +980,10 @@ function buildEQ(out,k){
   const e=eqOf(k),ls=F('lowshelf',200),pk=F('peaking',1100,.8),hs=F('highshelf',4500),vg=G(e.vol/100); // GRAVE 200 Hz pega o corpo da caixa também
   ls.gain.value=e.lo;pk.gain.value=e.mid;hs.gain.value=e.hi;chain(out,ls,pk,hs,vg);return{ls,pk,hs,vg};
 }
+// LATÊNCIA: o EQ e os envios agora são uma "faixa" fixa por pad (ver stripOf), então mexer no EQ atualiza a faixa
+// e vale na hora para o que está soando e para os próximos toques
 function eqLive(kit,i){
-  if(!ctx)return;const e=eqOf(pid(kit,i));
-  (active.get(keyOf(kit,i))||[]).forEach(v=>{sm(v.eq.ls.gain,e.lo);sm(v.eq.pk.gain,e.mid);sm(v.eq.hs.gain,e.hi);sm(v.eq.vg.gain,e.vol/100);
-    if(v.eq.rs)sm(v.eq.rs.gain,v.eq.rs._b*e.rev/100);if(v.eq.bs)sm(v.eq.bs.gain,v.eq.bs._b*e.rev/100);});
+  if(!ctx)return;const s=STRIPS.get(pid(kit,i));if(s)stripSet(s,eqOf(pid(kit,i)));
 }
 const EQF={lo:['eqLo','oLo','GRAVE'],mid:['eqMid','oMid','MÉDIO'],hi:['eqHi','oHi','AGUDO'],vol:['eqVol','oVol','VOLUME'],rev:['eqRev','oRev','REVERB']};
 const eqTxt=(f,v)=>f==='vol'||f==='rev'?v+'%':(v>0?'+':'')+v+' dB';
@@ -1015,32 +1031,163 @@ function stealOldest(now){
   if(n>=MAXV&&ov){killVoice(ov,.04);unlist(ok,ov);}
 }
 
+/* ---------- LATÊNCIA: faixa fixa por pad (EQ + envios de reverb) ----------
+   Antes cada toque criava 3 filtros de EQ + volume + 1–3 envios. Agora cada pad (por kit) tem UMA faixa criada no 1º toque e
+   reaproveitada: o toque só cria a fonte + o ganho da velocity. Mesmo sinal (tudo é linear: somar antes do EQ = EQ em cada voz),
+   menos trabalho na thread principal e no áudio (24 vozes = no máx. 9 faixas, não 24 cópias do EQ). */
+const STRIPS=new Map();
+function stripOf(kit,i,cu,p){
+  const id=pid(kit,i);let s=STRIPS.get(id);
+  if(!s){
+    const inp=G(1);s=buildEQ(inp,id);s.in=inp;s.v={};
+    s.vg.connect(mix);
+    s.rs=G(0);s.vg.connect(s.rs);s.rs.connect(revIn); // sala: todo pad (e sample) manda; p.rev soma
+    if(p&&p.big){s.bs=G(0);s.vg.connect(s.bs);if(p.bigHp){const h=F('highpass',p.bigHp,.6);s.bs.connect(h);h.connect(bigIn);}else s.bs.connect(bigIn);}
+    const e=eqOf(id);s.v={lo:e.lo,mid:e.mid,hi:e.hi,vol:e.vol/100};
+    STRIPS.set(id,s);
+  }
+  s.rb=1+(cu?0:(p.rev||0))/.56;s.bb=cu?0:(p.big||0); // sample do usuário: sala sem p.rev e sem reverb gigante
+  stripSet(s,eqOf(id));
+  return s;
+}
+// leva a faixa aos valores atuais (só mexe no que mudou; rampa curta = sem estalo no que está soando)
+function stripSet(s,e){
+  const w={lo:e.lo,mid:e.mid,hi:e.hi,vol:e.vol/100,rs:s.rb*e.rev/100,bs:s.bb*e.rev/100};
+  const P={lo:s.ls.gain,mid:s.pk.gain,hi:s.hs.gain,vol:s.vg.gain,rs:s.rs.gain,bs:s.bs&&s.bs.gain};
+  for(const k in w){if(!P[k]||s.v[k]===w[k])continue;
+    if(s.v[k]===undefined)P[k].value=w[k];else sm(P[k],w[k]); // 1ª vez (faixa nova): valor exato já no 1º toque
+    s.v[k]=w[k];}
+}
+
+/* ---------- LATÊNCIA: interface do toque fica para o próximo quadro ----------
+   O som sai primeiro; texto do visor e redesenho dos pads vão para o requestAnimationFrame (vários toques no mesmo quadro = 1 atualização). */
+const UIQ=new Map();let uiRaf=0;
+function later(k,fn){UIQ.delete(k);UIQ.set(k,fn);if(!uiRaf)uiRaf=requestAnimationFrame(()=>{uiRaf=0;const l=[...UIQ.values()];UIQ.clear();l.forEach(f=>{try{f();}catch(e){console.error(e);}});});}
+
+/* ---------- LATÊNCIA: pré-render dos sons internos ----------
+   Cada receita do kit atual (e, no tempo livre, do kit anterior e do próximo) é tocada UMA vez num OfflineAudioContext, com o mesmo
+   código e a mesma taxa de amostragem, e guardada como AudioBuffer. O toque passa a tocar 1 AudioBufferSourceNode (em vez de criar
+   20–160 nós), entrando na mesma faixa do pad: EQ, REVERB, DELAY, FILTRO e master continuam ao vivo e iguais.
+   - Dependências: a receita é executada com S.key/S.bpm/S.bar "vigiados"; só os pads que leram o TOM/BPM/compasso são refeitos quando eles mudam.
+   - Sorteio: receitas que usam Math.random ganham variações tocadas em rodízio (curtas: 4, médias: 2–3, longas: 1) = sem "metralhadora".
+   - Enquanto o buffer não está pronto (ou ficou velho) o pad toca AO VIVO como antes: nunca fica mudo.
+   - Render um pad por vez, só quando não há toque há 200 ms, cedendo a thread entre eles; cache LRU de 3 kits. */
+const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+const PREDEP=['key','bpm','bar'];
+const PRE={kits:new Map(),maxKits:navigator.deviceMemory&&navigator.deviceMemory<=2?1:3,maxSec:10, // ~4–13 MB por kit; celular de ≤2 GB guarda só o kit atualbusy:false,timer:0,lastTap:-1e9,
+  // próximo buffer do rodízio, se pronto e válido para o TOM/BPM/compasso atuais; senão null (= toca ao vivo)
+  get(kit,i){const c=this.kits.get(kit);if(!c)return null;c.used=performance.now();const e=c.pads[i];
+    if(!e||e.live||!e.bufs.length||!preDepsOk(e.deps))return null;return e.bufs[e.rr++%e.bufs.length];},
+  ready(kit){for(let i=0;i<9;i++)if(preNeed(kit,i))return false;return true;}, // kit todo pré-renderizado (testes)
+  stats(){const o={mb:0,kits:{}};for(const [k,c] of this.kits){let b=0;c.pads.forEach(e=>e&&e.bufs.forEach(x=>b+=x.length*x.numberOfChannels*4));o.kits[KITS[k].name]=+(b/1048576).toFixed(2);o.mb+=b/1048576;}o.mb=+o.mb.toFixed(2);return o;}
+};
+function preDepsOk(d){if(!d)return false;for(const k in d)if(S[k]!==d[k])return false;return true;}
+// o que falta no pad: null = nada; 'new' = renderizar; 'more' = faltam variações
+function preNeed(kit,i){
+  if(CUSTOM[pid(kit,i)])return null; // sample do usuário não precisa
+  const c=PRE.kits.get(kit),e=c&&c.pads[i];
+  if(!e)return 'new';
+  if(e.live)return e.deps&&!preDepsOk(e.deps)?'new':null;
+  if(!preDepsOk(e.deps))return 'new';
+  return e.bufs.length<e.nv?'more':null;
+}
+// executa fn() anotando quais de S.key/S.bpm/S.bar a receita leu e quantos Math.random() fez
+function preTrack(fn){
+  const used={},val={},rnd=Math.random;let n=0;
+  for(const k of PREDEP){val[k]=S[k];Object.defineProperty(S,k,{configurable:true,enumerable:true,get(){used[k]=val[k];return val[k];},set(x){val[k]=x;}});}
+  Math.random=function(){n++;return rnd.apply(Math,arguments);};
+  try{return{dur:fn(),deps:used,n};}
+  finally{Math.random=rnd;for(const k of PREDEP)Object.defineProperty(S,k,{value:val[k],writable:true,configurable:true,enumerable:true});}
+}
+// monta a receita num contexto offline: ctx (e REG) apontam para ele SÓ durante esta chamada síncrona, então as receitas ficam iguais
+function preBuild(p,len){
+  const live=ctx,sr=live.sampleRate,oc=new OAC(2,Math.max(128,Math.ceil(sr*len)),sr),reg0=REG;
+  ctx=oc;REG=null;
+  try{const o=oc.createGain();o.connect(oc.destination);return Object.assign({oc},preTrack(()=>p.fn(0,o,1)));}
+  finally{ctx=live;REG=reg0;}
+}
+const preRun=oc=>new Promise((res,rej)=>{oc.oncomplete=e=>res(e.renderedBuffer);try{const q=oc.startRendering();if(q&&q.then)q.then(res,rej);}catch(e){rej(e);}});
+// recorta o fim abaixo de -80 dB (+10 ms de folga, fade de 5 ms) e até 4 ms de silêncio absoluto no começo
+// (atraso do oversample 2x dos saturadores em receitas totalmente saturadas, ex.: SUB DROP) — o resto é cópia exata
+function preTrim(b){
+  const sr=b.sampleRate,L=b.length,ch=[b.getChannelData(0),b.getChannelData(1)];let end=0,st=Math.min(L,Math.round(sr*.004));
+  for(const d of ch){let i=L-1;while(i>end&&!(Math.abs(d[i])>1e-4))i-=16;i=Math.min(L-1,i+16);while(i>end&&!(Math.abs(d[i])>1e-4))i--;if(i>end)end=i;
+    for(let j=0;j<st;j++)if(Math.abs(d[j])>1e-5){st=j;break;}}
+  end=Math.min(L,end+Math.round(sr*.01));if(end<=st)st=0;
+  const n=Math.max(1,end-st),nb=ctx.createBuffer(2,n,sr),fd=Math.min(n,Math.round(sr*.005));
+  for(let c=0;c<2;c++){const d=nb.getChannelData(c);d.set(ch[c].subarray(st,st+n));if(end<L)for(let j=0;j<fd;j++)d[n-1-j]*=j/fd;}
+  return nb;
+}
+async function preDo(kit,i){
+  const need=preNeed(kit,i);if(!need)return;
+  const p=KITS[kit].pads[i];let c=PRE.kits.get(kit);
+  if(!c){c={pads:[],used:performance.now()};PRE.kits.set(kit,c);}
+  let e=c.pads[i];
+  if(need==='new')e=c.pads[i]={bufs:[],nv:1,rr:0,deps:null,len:e?e.len:0,live:false};
+  try{
+    if(p.loop){e.live=true;return;} // loops ficam ao vivo
+    const len=Math.min(PRE.maxSec,e.len||4); // 1ª vez: chute de 4 s (se a receita for mais longa, refaz abaixo com o tamanho certo)
+    let r=preBuild(p,len);
+    if(!(r.dur>0&&isFinite(r.dur))||r.dur+.3>PRE.maxSec){e.live=true;e.deps=r.deps;return;} // sem return / longo demais: ao vivo
+    const want=Math.min(PRE.maxSec,r.dur+1); // +1 s = o mesmo tempo que a voz ao vivo continua ligada depois do "return"
+    if(want>len+1e-3)r=preBuild(p,want);
+    const raw=await preRun(r.oc);await preIdle(); // o recorte/cópia também espera a thread livre
+    if(c.pads[i]!==e||!preDepsOk(r.deps))return; // TOM/BPM/compasso mudou durante o render: o laço refaz
+    if(!e.deps){e.deps=r.deps;e.len=want;e.nv=!r.n?1:r.dur<=1.2?4:r.dur<=4?(r.n>12?3:2):1;}
+    e.bufs.push(preTrim(raw));
+  }catch(err){console.warn('pré-render',KITS[kit].name,p.n,err);e.live=true;e.deps=null;} // fica ao vivo, como antes
+}
+// próximo trabalho: kit atual primeiro (1ª versão de cada pad, depois as variações), depois próximo e anterior
+function preNext(){
+  const n=KITS.length,want=[...new Set([S.kit,(S.kit+1)%n,(S.kit+n-1)%n])];
+  if(PRE.kits.size>PRE.maxKits){const old=[...PRE.kits].filter(([k])=>!want.includes(k)).sort((a,b)=>a[1].used-b[1].used);while(PRE.kits.size>PRE.maxKits&&old.length)PRE.kits.delete(old.shift()[0]);}
+  for(const k of want)for(const t of ['new','more'])for(let i=0;i<9;i++)if(preNeed(k,i)===t)return{kit:k,i};
+  return null;
+}
+// espera a thread ficar livre: nenhum toque nos últimos 200 ms e (se houver) requestIdleCallback
+function preIdle(){return new Promise(res=>{const go=()=>{const w=PRE.lastTap+200-performance.now();if(w>0)return setTimeout(go,w+5);
+  if(window.requestIdleCallback)requestIdleCallback(()=>res(),{timeout:250});else setTimeout(res,16);};go();});}
+async function preLoop(){
+  PRE.timer=0;if(PRE.busy)return;PRE.busy=true;
+  try{for(;;){await preIdle();if(!ctx)break;const j=preNext();if(!j)break;await preDo(j.kit,j.i);}}
+  catch(e){console.error(e);}
+  finally{PRE.busy=false;}
+}
+// agenda o pré-render (debounce: girar BPM/TOM várias vezes = 1 render só). reset=false não adia um agendamento já feito
+function preKick(ms=350,reset=true){
+  if(!ctx||!OAC||ctx instanceof OAC)return; // no render offline dos testes (render.py) não pré-renderiza
+  if(PRE.timer){if(!reset)return;clearTimeout(PRE.timer);}
+  PRE.timer=setTimeout(preLoop,ms);
+}
+
 function hit(i,vel){
   if(!ctx)return;
   if(ctx.state!=='running')resumeCtx();
+  PRE.lastTap=performance.now(); // o pré-render espera 200 ms sem toque para não disputar a thread
   const kit=S.kit,p=KITS[kit].pads[i],key=keyOf(kit,i),cu=CUSTOM[pid(kit,i)];
   if(!p&&!cu)return;
   const loops=cu?!!cu.loop:!!p.loop;
   let list=active.get(key)||[];
-  if(loops&&list.length){stopKey(key,cu?.08:(p.fade||.3));renderPads();lcdFlash(cu?cu.name:p.n,'PARANDO…');return;}
+  if(loops&&list.length){stopKey(key,cu?.08:(p.fade||.3));later('pads',renderPads);later('lcd',()=>lcdFlash(cu?cu.name:p.n,'PARANDO…'));return;}
   try{
     if(!cu&&p.group)for(const k of [...active.keys()])if(k!==key&&!CUSTOM[pid(Math.floor(k/100),k%100)]&&padDef(k)&&padDef(k).group===p.group)stopKey(k,p.fade||.3);
     if(!cu&&p.choke)p.choke.forEach(j=>stopKey(keyOf(kit,j),.04));
   }catch(e){console.error(e);}
   list=active.get(key)||[]; // stopKey (choke/grupo) pode ter apagado a lista
   if(list.length>=6)killVoice(list.shift(),.03);
-  const t=ctx.currentTime+.003;
+  // LATÊNCIA: buffer pré-renderizado (ou sample) começa já no próximo bloco de áudio (sem +3 ms); a receita ao vivo mantém a folga
+  const pre=cu?null:PRE.get(kit,i);
+  if(!pre&&!cu)preKick(350,false); // tocou ao vivo: garante que o pré-render deste pad vai acontecer
+  const t=ctx.currentTime+(pre||cu?0:.003);
   stealOldest(t);
   let v=null;REG=[];
   try{
-    const out=G(vel*(cu?1:(p.vol??1))),eq=buildEQ(out,pid(kit,i)),tail=eq.vg;
-    v={out,srcs:REG,eq,tail,t0:t,end:t+1};
-    tail.connect(mix);
-    {const rv=eqOf(pid(kit,i)).rev/100,s=G(0);s._b=1+(cu?0:(p.rev||0))/.56;s.gain.value=s._b*rv;tail.connect(s);s.connect(revIn);eq.rs=s;} // sala: todo pad (e sample) manda; p.rev soma
-    if(!cu&&p.big){const s=G(0);s._b=p.big;s.gain.value=p.big*eqOf(pid(kit,i)).rev/100;tail.connect(s);eq.bs=s;if(p.bigHp){const h=F('highpass',p.bigHp,.6);s.connect(h);h.connect(bigIn);}else s.connect(bigIn);}
+    const st=stripOf(kit,i,cu,p),out=G(vel*(cu?1:(p.vol??1))); // faixa fixa do pad: EQ + envios (ver stripOf)
+    v={out,srcs:REG,eq:st,tail:out,t0:t,end:t+1};
+    out.connect(st.in);
     let dur;
     try{
-      if(cu){const s=ctx.createBufferSource();s.buffer=cu.buffer;s.loop=!!cu.loop;reg(s);s.connect(out);s.start(t);dur=cu.loop?Infinity:cu.buffer.duration+.05;}
+      if(cu||pre){const s=ctx.createBufferSource();s.buffer=cu?cu.buffer:pre;s.loop=!!(cu&&cu.loop);reg(s);s.connect(out);s.start(t);dur=cu&&cu.loop?Infinity:s.buffer.duration+.05;}
       else dur=p.fn(t,out,vel);
     }catch(e){console.error(e);} // receita com erro: o que já foi criado toca e é limpo pelo timer abaixo
     if(!loops&&!(dur>0&&isFinite(dur)))dur=4; // receita sem "return" não pode deixar voz presa
@@ -1049,8 +1196,8 @@ function hit(i,vel){
   finally{REG=null;}
   list.push(v);active.set(key,list);
   if(isFinite(v.end))v.timer=setTimeout(()=>{v.dead=true;unlist(key,v);dropVoice(v);},(v.end-t+(p&&p.big&&!cu?6:1))*1000);
-  if(loops)renderPads();
-  lcdFlash(cu?cu.name:p.n,`PAD ${i+1} · VEL ${Math.round(vel*127)}${loops?' · LOOP':''}`);
+  if(loops)later('pads',renderPads);
+  later('lcd',()=>lcdFlash(cu?cu.name:p.n,`PAD ${i+1} · VEL ${Math.round(vel*127)}${loops?' · LOOP':''}`));
 }
 
 /* ---------- pads (tela) ---------- */
@@ -1062,7 +1209,7 @@ for(let i=0;i<9;i++){
   el.innerHTML=`<i class="led"></i><span class="pkey">${KEYMAP[i].toUpperCase()}</span><span class="pname"></span><span class="pinf">∞</span>`;
   el.addEventListener('pointerdown',e=>{
     e.preventDefault();
-    const r=el.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+    const r=el._r||(el._r=el.getBoundingClientRect()),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height; // LATÊNCIA: retângulo em cache
     const d=Math.min(1,Math.hypot(x-.5,y-.5)/.7);
     const vel=(e.pointerType==='pen'&&e.pressure>0)?.3+.7*e.pressure:1-.3*d;
     padPress(i,vel,x,y);
@@ -1073,12 +1220,19 @@ for(let i=0;i<9;i++){
   padsEl.appendChild(el);PADS.push(el);
 }
 function flash(i,x,y){const el=PADS[i];el.style.setProperty('--x',x*100+'%');el.style.setProperty('--y',y*100+'%');el.classList.add('hit');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('hit'),110);}
+// LATÊNCIA: som primeiro; o aceso do pad é barato (só classe/variável CSS) e o resto da tela vai para o próximo quadro
 function padPress(i,vel,x=.5,y=.5){
   if(!ctx){powerOn();}
-  flash(i,x,y);
-  if(edit){sel=i;renderPads();lcdRender();}
+  if(edit){sel=i;later('pads',renderPads);later('lcdr',lcdRender);}
   hit(i,vel);
+  flash(i,x,y);
 }
+// cache do retângulo dos pads (velocity pela distância do centro): invalida quando algo pode ter mexido no layout
+{const drop=()=>{for(const p of PADS)p._r=null;};
+  ['resize','orientationchange'].forEach(ev=>window.addEventListener(ev,drop,{passive:true}));
+  document.addEventListener('scroll',drop,{capture:true,passive:true});
+  if(window.visualViewport){visualViewport.addEventListener('resize',drop);visualViewport.addEventListener('scroll',drop);}
+  if(window.ResizeObserver){const ro=new ResizeObserver(drop);ro.observe(document.body);ro.observe(padsEl);}}
 function renderPads(){
   PADS.forEach((el,i)=>{
     const p=KITS[S.kit].pads[i],cu=CUSTOM[pid(S.kit,i)],loops=cu?cu.loop:!!p.loop;
@@ -1184,7 +1338,7 @@ function toggleClick(){
     const now=ctx.currentTime;pendClicks.forEach(c=>{if(c.t>now){try{c.o.stop();}catch(e){}}});pendClicks=[];}
   $('#bClick').classList.toggle('run',clickOn);
 }
-function setBpm(v){S.bpm=clamp(Math.round(v),40,240);applyAll();save();lcdFlash('TEMPO',S.bpm+' BPM',900);}
+function setBpm(v){S.bpm=clamp(Math.round(v),40,240);applyAll();save();lcdFlash('TEMPO',S.bpm+' BPM',900);preKick(500);} // LATÊNCIA: refaz só os pads que dependem do BPM
 let taps=[];
 function tap(){const now=performance.now();taps=taps.filter(x=>now-x<2500);taps.push(now);if(taps.length>=2){let s=0;for(let i=1;i<taps.length;i++)s+=taps[i]-taps[i-1];setBpm(60000/(s/(taps.length-1)));}else lcdFlash('TAP','CONTINUE BATENDO',900);}
 
@@ -1333,7 +1487,7 @@ async function backupImport(f){
   try{lsOk=lsOk&&localStorage.getItem('padfx')!==null;}catch(e){lsOk=false;}
   const msg=`${n} SAMPLE${n===1?'':'S'}${bad?` · ${bad} COM ERRO`:''}`;
   if(stored&&lsOk){lcdFlash('RESTAURADO ✓',msg+' · REINICIANDO…',2000);setTimeout(()=>location.reload(),1600);}
-  else{sel=-1;try{applyAll();swapIR();}catch(e){}renderPads();lcdRender();lcdFlash('RESTAURADO ✓',msg+' · SÓ NESTA SESSÃO',3200);}
+  else{sel=-1;try{applyAll();swapIR();}catch(e){}renderPads();lcdRender();preKick();lcdFlash('RESTAURADO ✓',msg+' · SÓ NESTA SESSÃO',3200);}
 }
 let pickT=null;
 $('#file').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f&&pickT)loadSample(pickT.kit,pickT.i,f);});
@@ -1348,7 +1502,7 @@ function soft(ix){
     if(ix===0){S.rev=(S.rev+1)%REVTYPES.length;swapIR();lcdFlash('REVERB',`${REVTYPES[S.rev].n} · ${REVTYPES[S.rev].s}s`,1000);}
     if(ix===1){S.key=(S.key+1)%12;lcdFlash('TOM '+KEYS[S.key],'SONS AFINADOS SEGUEM O TOM',1100);}
     if(ix===2){S.bar=(S.bar+1)%METERS.length;lcdFlash('COMPASSO',METERS[S.bar].n,1000);}
-    save();return;
+    save();preKick(500);return; // LATÊNCIA: TOM/compasso mudou -> refaz os pads que dependem dele
   }
   if(sel<0){ // EDITAR sem pad escolhido: BACKUP / RESTAURAR / AUTO (preparo dos próximos samples)
     if(ix===0)backupExport();
@@ -1361,7 +1515,7 @@ function soft(ix){
   if(ix===1){if(!cu)return lcdFlash('LOOP','SÓ PARA SAMPLE',1200);cu.loop=!cu.loop;touched.add(k);stopKey(keyOf(S.kit,sel),.05);renderPads();lcdFlash('LOOP',cu.loop?'LIGADO':'DESLIGADO',1000);DB.put(k,recOf(cu)).then(ok=>{if(!ok)lcdFlash('LOOP '+(cu.loop?'LIGADO':'DESLIGADO'),'SÓ NESTA SESSÃO (NÃO SALVOU)',2000);});}
   if(ix===2){if(!cu)return lcdFlash('LIMPAR','PAD JÁ ESTÁ NO PADRÃO',1200);stopKey(keyOf(S.kit,sel),.05);delete CUSTOM[k];touched.add(k);DB.del(k);renderPads();lcdFlash('LIMPO','VOLTOU AO SOM INTERNO',1200);}
 }
-function setKit(k){S.kit=(k+KITS.length)%KITS.length;sel=-1;save();renderPads();lcdRender();}
+function setKit(k){S.kit=(k+KITS.length)%KITS.length;sel=-1;save();renderPads();lcdRender();preKick(120);} // LATÊNCIA: pré-render do kit novo
 function changeKit(d){setKit(S.kit+d);}
 /* lista de kits: toque no visor (ou no nome do kit) e escolha direto, gerada a partir de KITS */
 const kb=$('#kb'),kbL=$('#kbL');let kbFrom=null;
@@ -1442,7 +1596,7 @@ function powerOn(){
   if(!ctx)return;
   resumeCtx();unlockBuf();
   $('#power').classList.add('off');
-  if(first){lcdFlash('PRONTO','TOQUE NOS PADS',1400);loadStored();}
+  if(first){lcdFlash('PRONTO','TOQUE NOS PADS',1400);loadStored();preKick(60);} // LATÊNCIA: pré-render começa ao ligar
 }
 $('#powerBtn').addEventListener('click',powerOn);
 // iOS/Android: depois de ligação, tela bloqueada ou troca de app o contexto fica "suspended"/"interrupted".
