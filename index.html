@@ -328,6 +328,7 @@ body.stage .meter{visibility:hidden}
     <div class="kbh"><span id="plT">MODO PALCO · LATÊNCIA</span><button type="button" class="kbx" id="plX" aria-label="Fechar">✕</button></div>
     <div class="plb">
       <button type="button" class="plt" id="plTog" aria-pressed="false"><i></i><span><span id="plTogT">MODO PALCO: DESLIGADO</span><small>Desliga medidor, brilhos, animações e o texto do visor a cada toque: o celular só cuida do som.</small></span></button>
+      <button type="button" class="plt" id="plEng" aria-pressed="false"><i></i><span><span id="plEngT">MOTOR: WORKLET</span><small>WORKLET toca direto no processador de áudio (toque mais leve). Se em algum celular falhar ou engasgar nos rulos, troque pra NÓS e compare.</small></span></button>
       <div><div class="plh">AGORA</div><dl class="pls" id="plS"></dl></div>
       <div><div class="plh">DICAS PRA TOCAR SEM ATRASO</div>
         <ol class="pld">
@@ -357,9 +358,14 @@ const KEYS=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const rootOf=k=>130.81*Math.pow(2,k/12);
 
 /* ---------- estado ---------- */
-const S={kit:0,bpm:72,fx:{rev:true,dly:false,flt:true},k:{master:.8,delay:.35,click:.6,c1:.4,c2:.5},rev:2,bar:0,key:0,eq:{}};
+const S={kit:0,bpm:72,fx:{rev:true,dly:false,flt:true},k:{master:.8,delay:.35,click:.6,c1:.4,c2:.5},rev:2,bar:0,key:0,eq:{},engine:'worklet'};
 try{const sv=JSON.parse(localStorage.getItem('padfx')||'{}');for(const k in sv){if(typeof sv[k]==='object'&&S[k]&&typeof S[k]==='object')Object.assign(S[k],sv[k]);else if(k in S)S[k]=sv[k];}}catch(e){}
 const save=()=>{try{localStorage.setItem('padfx',JSON.stringify(S));}catch(e){}};
+// WORKLET: motor do toque. 'worklet' (padrão) = 1 AudioWorkletNode fixo toca os sons pré-renderizados; 'nodes' = o motor de antes
+// (1 AudioBufferSourceNode por toque). Sem suporte a AudioWorklet (ou se o módulo não carregar) o app usa 'nodes' sozinho.
+// Trocar: abrir com ?motor=nodes ou ?motor=worklet (fica salvo).
+try{const m=new URLSearchParams(location.search).get('motor');if(m==='nodes'||m==='worklet')S.engine=m;}catch(e){}
+if(S.engine!=='nodes')S.engine='worklet';
 let edit=false,sel=-1,clickOn=false;
 
 /* ---------- áudio: base ---------- */
@@ -452,6 +458,7 @@ function initAudio(){
   try{if(!(window.OfflineAudioContext&&ctx instanceof OfflineAudioContext))ctx.addEventListener('statechange',onCtxState);}catch(e){}
   palcoAudio(); // PALCO: mantém a saída de áudio acordada (sinal inaudível)
   applyAll();meterLoop();
+  wkInit().catch(e=>console.warn('pad-sampler',e)); // WORKLET
 }
 // joelho suave de ordem 4: ganho 1,43x em nível baixo (igual ao antigo tanh), sem degrau até 2x de entrada, teto .97
 function limCurve(){const n=4096,c=new Float32Array(n),A=.97;for(let i=0;i<n;i++){const u=(i/(n-1)*2-1)*2*1.43;c[i]=u/Math.pow(1+Math.pow(Math.abs(u)/A,4),.25);}return c;}
@@ -1048,6 +1055,7 @@ function buildEQ(out,k){
 // e vale na hora para o que está soando e para os próximos toques
 function eqLive(kit,i){
   if(!ctx)return;const s=STRIPS.get(pid(kit,i));if(s)stripSet(s,eqOf(pid(kit,i)));
+  const w=WK.sv.get(pid(kit,i));if(w&&WK.ok)wkStripSet(w,eqOf(pid(kit,i))); // WORKLET
 }
 const EQF={lo:['eqLo','oLo','GRAVE'],mid:['eqMid','oMid','MÉDIO'],hi:['eqHi','oHi','AGUDO'],vol:['eqVol','oVol','VOLUME'],rev:['eqRev','oRev','REVERB']};
 const eqTxt=(f,v)=>f==='vol'||f==='rev'?v+'%':(v>0?'+':'')+v+' dB';
@@ -1076,6 +1084,7 @@ const keyOf=(k,i)=>k*100+i;
 const MAXV=24; // vozes soando ao mesmo tempo (todas as teclas): protege a CPU do celular em rajadas
 function killVoice(v,fade){
   if(v.dead)return;v.dead=true;clearTimeout(v.timer);
+  if(v.wk){if(WK.ok)WK.post([2,v.wk,fade]);return;} // WORKLET: rampa linear até 0 dentro do processador
   try{
     const now=ctx.currentTime,g=v.out.gain;
     g.cancelScheduledValues(now);g.setValueAtTime(g.value,now);g.linearRampToValueAtTime(0,now+fade);
@@ -1084,7 +1093,7 @@ function killVoice(v,fade){
   setTimeout(()=>dropVoice(v),(fade+.3)*1000);
 }
 // desliga a voz do grafo (saída + sends) e para qualquer fonte que ainda esteja agendada
-function dropVoice(v){v.srcs.forEach(s=>{try{s.stop();}catch(e){}});v.srcs.length=0;try{v.out.disconnect();}catch(e){}try{v.tail.disconnect();}catch(e){}}
+function dropVoice(v){if(v.wk){if(WK.ok&&!v.done)WK.post([2,v.wk,.003]);return;}v.srcs.forEach(s=>{try{s.stop();}catch(e){}});v.srcs.length=0;try{v.out.disconnect();}catch(e){}try{v.tail.disconnect();}catch(e){}}
 function stopKey(key,fade){const l=active.get(key);if(!l)return;active.delete(key);l.forEach(v=>killVoice(v,fade));}
 function stopAll(){if(!ctx)return;for(const k of [...active.keys()])stopKey(k,.25);duckTails();renderPads();lcdFlash('PARAR','TODOS OS SONS',900);}
 function padDef(key){return KITS[Math.floor(key/100)].pads[key%100];}
@@ -1137,6 +1146,181 @@ function later(k,fn){UIQ.delete(k);UIQ.set(k,fn);if(!uiRaf)uiRaf=requestAnimatio
    - Enquanto o buffer não está pronto (ou ficou velho) o pad toca AO VIVO como antes: nunca fica mudo.
    - Render um pad por vez, só quando não há toque há 200 ms, cedendo a thread entre eles; cache LRU de 3 kits. */
 const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+/* ---------- WORKLET: motor de toque no thread de áudio ("pad-sampler") ----------
+   Um AudioWorkletNode só, criado ao ligar, guarda os sons pré-renderizados (Float32Array TRANSFERIDOS, sem cópia) e os samples curtos
+   do usuário. O toque vira 1 postMessage([1,voz,buffer,faixa,ganho,hora]) — nenhum nó criado, nenhuma trava do grafo na thread principal;
+   a voz começa no próximo bloco de áudio (128 amostras). Lá dentro: soma das vozes por pad -> EQ do pad (GRAVE/MÉDIO/AGUDO, mesmas
+   fórmulas de biquad do Chrome: null < -80 dB contra a faixa de nós) -> VOLUME -> 3 saídas: seco (-> mix), sala (-> revIn) e gigante
+   (-> bigIn, com o passa-alta bigHp do pad). Reverb, DELAY, FILTRO, click e master continuam os mesmos nós de antes.
+   Choke, grupo, limite de vozes, PARAR e loop continuam decididos aqui na thread principal (mesmo código), que só manda "para a voz N".
+   Fica no motor de nós: receitas ao vivo (1º toque antes do pré-render, loops de receita), samples > 20 s, e tudo se o worklet faltar. */
+const WK={node:null,ok:false,vid:0,bid:0,sn:0,sv:new Map(),
+  post(m,tr){try{this.node.port.postMessage(m,tr||[]);}catch(e){wkDown(e);}}};
+const wkFR=window.FinalizationRegistry?new FinalizationRegistry(id=>{if(WK.ok)WK.post([6,id]);}):null; // sample trocado/apagado: libera a cópia
+function padSamplerSrc(){
+const SR=sampleRate,QN=128,MAXV=64,TAIL=Math.round(SR*.12);
+const KS=1-Math.exp(-QN/(SR*.03)); // = setTargetAtTime(v,t,.03) amostrado por bloco
+// ---- coeficientes (iguais ao Chromium: blink/platform/audio/biquad.cc) ----
+function lowshelf(c,o,f,db){const nf=f/(SR/2),a=Math.pow(10,db/40);
+  if(nf>=1){c[o]=a*a;c[o+1]=c[o+2]=c[o+3]=c[o+4]=0;return;}
+  if(nf<=0){c[o]=1;c[o+1]=c[o+2]=c[o+3]=c[o+4]=0;return;}
+  const w0=Math.PI*nf,al=.5*Math.sin(w0)*Math.sqrt(2),k=Math.cos(w0),k2=2*Math.sqrt(a)*al,ap=a+1,am=a-1;
+  const b0=a*(ap-am*k+k2),b1=2*a*(am-ap*k),b2=a*(ap-am*k-k2),a0=ap+am*k+k2,a1=-2*(am+ap*k),a2=ap+am*k-k2;
+  c[o]=b0/a0;c[o+1]=b1/a0;c[o+2]=b2/a0;c[o+3]=a1/a0;c[o+4]=a2/a0;}
+function highshelf(c,o,f,db){const nf=f/(SR/2),a=Math.pow(10,db/40);
+  if(nf>=1){c[o]=1;c[o+1]=c[o+2]=c[o+3]=c[o+4]=0;return;}
+  if(nf<=0){c[o]=a*a;c[o+1]=c[o+2]=c[o+3]=c[o+4]=0;return;}
+  const w0=Math.PI*nf,al=.5*Math.sin(w0)*Math.sqrt(2),k=Math.cos(w0),k2=2*Math.sqrt(a)*al,ap=a+1,am=a-1;
+  const b0=a*(ap+am*k+k2),b1=-2*a*(am+ap*k),b2=a*(ap+am*k-k2),a0=ap-am*k+k2,a1=2*(am-ap*k),a2=ap-am*k-k2;
+  c[o]=b0/a0;c[o+1]=b1/a0;c[o+2]=b2/a0;c[o+3]=a1/a0;c[o+4]=a2/a0;}
+function peaking(c,o,f,q,db){const nf=f/(SR/2),a=Math.pow(10,db/40);
+  if(nf<=0||nf>=1||!(q>0)){c[o]=q>0?1:a*a;c[o+1]=c[o+2]=c[o+3]=c[o+4]=0;return;}
+  const w0=Math.PI*nf,al=Math.sin(w0)/(2*q),k=Math.cos(w0);
+  const b0=1+al*a,b1=-2*k,b2=1-al*a,a0=1+al/a,a1=-2*k,a2=1-al/a;
+  c[o]=b0/a0;c[o+1]=b1/a0;c[o+2]=b2/a0;c[o+3]=a1/a0;c[o+4]=a2/a0;}
+function highpass(c,o,f,qdb){const nf=f/(SR/2);
+  if(nf>=1){c[o]=c[o+1]=c[o+2]=c[o+3]=c[o+4]=0;return;}
+  if(nf<=0){c[o]=1;c[o+1]=c[o+2]=c[o+3]=c[o+4]=0;return;}
+  const g=Math.pow(10,-.05*Math.max(0,qdb)),w0=Math.PI*nf,cw=Math.cos(w0),al=.5*Math.sin(w0)*g,a0=1+al;
+  c[o]=.5*(1+cw)/a0;c[o+1]=-(1+cw)/a0;c[o+2]=.5*(1+cw)/a0;c[o+3]=-2*cw/a0;c[o+4]=(1-al)/a0;}
+// forma direta I, estado por canal em s[so..so+3] = x1,x2,y1,y2 (double, como o Chromium)
+function biq(x,c,o,s,so){const b0=c[o],b1=c[o+1],b2=c[o+2],a1=c[o+3],a2=c[o+4];let x1=s[so],x2=s[so+1],y1=s[so+2],y2=s[so+3];
+  for(let i=0;i<QN;i++){const v=x[i],y=b0*v+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=v;y2=y1;y1=y;x[i]=y;}
+  if(Math.abs(y1)<1e-30)y1=0;if(Math.abs(y2)<1e-30)y2=0; // sem denormais
+  s[so]=x1;s[so+1]=x2;s[so+2]=y1;s[so+3]=y2;}
+class Strip{constructor(){this.c=new Float64Array(20);this.s=new Float64Array(32);this.L=new Float32Array(QN);this.R=new Float32Array(QN);
+  this.t=new Float64Array(8);this.v=new Float64Array(8);this.hp=0;this.n=0;this.idle=TAIL+1;this.dirty=true;}
+  set(m){for(let k=0;k<6;k++)this.t[k]=m[2+k];const hp=m[8]||0;if(hp!==this.hp){this.hp=hp;this.dirty=true;}
+    if(m[9]){for(let k=0;k<6;k++)this.v[k]=this.t[k];}this.dirty=true;}
+  coefs(){const v=this.v;lowshelf(this.c,0,200,v[0]);peaking(this.c,5,1100,.8,v[1]);highshelf(this.c,10,4500,v[2]);if(this.hp)highpass(this.c,15,this.hp,.6);}
+}
+class PadSampler extends AudioWorkletProcessor{
+  constructor(){super();
+    this.bufs=new Map();this.strips=new Map();this.list=[];this.maxv=48;this.seq=0;
+    this.V=[];for(let i=0;i<MAXV;i++)this.V.push({on:false,id:0,L:null,R:null,len:0,pos:0,g:0,fs:0,fn:0,st:null,loop:false,wait:0,seq:0});
+    this.tmpB=new Float32Array(QN);this.tmpB2=new Float32Array(QN);
+    this.stat={q:0,msg:0,on:0,peak:0,steal:0,late:0,maxLate:0};
+    this.port.onmessage=e=>this.msg(e.data);
+  }
+  strip(id){let s=this.strips.get(id);if(!s){s=new Strip();this.strips.set(id,s);this.list.push(s);}return s;}
+  voiceById(id){for(const v of this.V)if(v.on&&v.id===id)return v;return null;}
+  fade(v,sec){const n=Math.max(1,Math.round(sec*SR));if(v.fn&&v.fn<=n)return;v.fn=n;v.fs=v.g/n;}
+  msg(m){const S=this.stat;S.msg++;
+    switch(m[0]){
+    case 1:{let v=null,act=0,old=null,fad=null;
+      for(const x of this.V){if(x.on){act++;if(!old||x.seq<old.seq)old=x;if(x.fn&&(!fad||x.g<fad.g))fad=x;}else if(!v)v=x;}
+      // segurança (o app já limita em 24 com fade na thread principal): corta 1º a voz que já está sumindo (fade), senão a mais antiga
+      if(act>=this.maxv&&old){const k=fad||old;k.on=false;k.st.n--;k.L=k.R=null;S.steal++;if(!v)v=k;}
+      if(!v)return;const b=this.bufs.get(m[2]);if(!b)return;
+      const st=this.strip(m[3]);
+      v.on=true;v.id=m[1];v.L=b.L;v.R=b.R||b.L;v.len=b.L.length;v.pos=0;v.g=m[4];v.fs=0;v.fn=0;v.st=st;v.loop=!!m[6];v.seq=++this.seq;
+      const at=m[5],now=currentTime;let w=at>now?Math.round((at-now)*SR):0;v.wait=w;
+      if(at>0&&at<now){const late=(now-at)*1000;S.late+=late;if(late>S.maxLate)S.maxLate=late;}
+      if(st.dirty)st.coefs(),st.dirty=false;st.n++;st.idle=0;S.on++;break;}
+    case 2:{const v=this.voiceById(m[1]);if(v)this.fade(v,m[2]);break;}
+    case 3:for(const v of this.V)if(v.on)this.fade(v,m[1]);break;
+    case 4:this.strip(m[1]).set(m);break;
+    case 5:this.bufs.set(m[1],{L:m[2],R:m[3]});break;
+    case 6:this.bufs.delete(m[1]);break;
+    case 7:{let a=0;for(const v of this.V)if(v.on)a++;this.port.postMessage(Object.assign({t:'stat',tag:m[1],active:a,bufs:this.bufs.size,strips:this.strips.size,frame:currentFrame,time:currentTime},S));break;}
+    case 8:this.maxv=Math.max(1,Math.min(MAXV,m[1]|0));break;
+    }
+  }
+  process(inputs,outputs){
+    const S=this.stat;S.q++;
+    const D=outputs[0],Rm=outputs[1],Bg=outputs[2];
+    const dL=D[0],dR=D[1]||D[0],rL=Rm[0],rR=Rm[1]||Rm[0],bL=Bg[0],bR=Bg[1]||Bg[0];
+    dL.fill(0);dR.fill(0);rL.fill(0);rR.fill(0);bL.fill(0);bR.fill(0);
+    // 1) zera as faixas que vão tocar neste bloco
+    for(const s of this.list)if(s.n>0||s.idle<TAIL){s.L.fill(0);s.R.fill(0);}
+    // 2) vozes -> faixa
+    let act=0;
+    for(const v of this.V){if(!v.on)continue;act++;
+      const st=v.st,oL=st.L,oR=st.R,L=v.L,R=v.R,len=v.len;
+      let i=0;if(v.wait>0){if(v.wait>=QN){v.wait-=QN;continue;}i=v.wait;v.wait=0;}
+      let p=v.pos,g=v.g;const fs=v.fs;let fn=v.fn,dead=false;
+      for(;i<QN;i++){
+        if(p>=len){if(v.loop&&len>0)p=0;else{dead=true;break;}}
+        if(fn){g-=fs;if(--fn===0){g=0;dead=true;}}
+        oL[i]+=L[p]*g;oR[i]+=R[p]*g;p++;
+        if(dead)break;
+      }
+      v.pos=p;v.g=g;v.fn=fn;
+      if(dead){v.on=false;st.n--;v.L=v.R=null;}
+    }
+    if(act>S.peak)S.peak=act;
+    // 3) faixa: EQ -> volume -> saídas (com rampa por amostra quando o parâmetro está andando)
+    for(const s of this.list){
+      if(s.n<=0){if(s.idle>=TAIL)continue;s.idle+=QN;if(s.idle>=TAIL){s.s.fill(0);}}
+      const t=s.t,v=s.v;let mv=false;
+      for(let k=0;k<3;k++)if(v[k]!==t[k]){const d=t[k]-v[k];v[k]=Math.abs(d)<1e-3?t[k]:v[k]+d*KS;mv=true;}
+      if(mv||s.dirty){s.coefs();s.dirty=false;}
+      biq(s.L,s.c,0,s.s,0);biq(s.R,s.c,0,s.s,4);
+      biq(s.L,s.c,5,s.s,8);biq(s.R,s.c,5,s.s,12);
+      biq(s.L,s.c,10,s.s,16);biq(s.R,s.c,10,s.s,20);
+      // ganhos: volume (k=3), sala (k=4), gigante (k=5)
+      for(let k=3;k<6;k++){
+        const a=v[k],b=(v[k]!==t[k])?(Math.abs(t[k]-a)<1e-5?t[k]:a+(t[k]-a)*KS):a;v[k]=b;
+        const st=(b-a)/QN,L=s.L,R=s.R;
+        if(k===3){if(a===b){for(let i=0;i<QN;i++){L[i]*=a;R[i]*=a;dL[i]+=L[i];dR[i]+=R[i];}}
+                  else{for(let i=0;i<QN;i++){const g=a+st*(i+1);L[i]*=g;R[i]*=g;dL[i]+=L[i];dR[i]+=R[i];}}}
+        else if(k===4){if(a===0&&b===0)continue;for(let i=0;i<QN;i++){const g=a+st*(i+1);rL[i]+=L[i]*g;rR[i]+=R[i]*g;}}
+        else{if(a===0&&b===0)continue;
+          if(s.hp){const x=this.tmpB,y=this.tmpB2;for(let i=0;i<QN;i++){const g=a+st*(i+1);x[i]=L[i]*g;y[i]=R[i]*g;}
+            biq(x,s.c,15,s.s,24);biq(y,s.c,15,s.s,28);for(let i=0;i<QN;i++){bL[i]+=x[i];bR[i]+=y[i];}}
+          else for(let i=0;i<QN;i++){const g=a+st*(i+1);bL[i]+=L[i]*g;bR[i]+=R[i]*g;}}
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('pad-sampler',PadSampler);
+}
+async function wkInit(){
+  if(S.engine!=='worklet'||!ctx||!ctx.audioWorklet||typeof AudioWorkletNode!=='function')return;
+  if(OAC&&ctx instanceof OAC&&!window.__WK_OFFLINE)return; // render offline das ferramentas (render.py): motor de nós, como antes
+  const c=ctx,code='('+padSamplerSrc.toString()+')()';let ok=false;
+  // Blob URL (GitHub Pages, iframe do claude.ai); se a política da página bloquear blob:, tenta data:; se nada der, fica no motor de nós
+  for(const mk of [()=>URL.createObjectURL(new Blob([code],{type:'text/javascript'})),()=>'data:text/javascript;charset=utf-8,'+encodeURIComponent(code)]){
+    let u='';try{u=mk();await c.audioWorklet.addModule(u);ok=true;}catch(e){console.warn('pad-sampler: addModule',e);}
+    finally{if(u.startsWith('blob:'))URL.revokeObjectURL(u);}
+    if(ok)break;
+  }
+  if(!ok||ctx!==c)return;
+  const n=new AudioWorkletNode(c,'pad-sampler',{numberOfInputs:0,numberOfOutputs:3,outputChannelCount:[2,2,2]});
+  n.connect(mix,0);n.connect(revIn,1);n.connect(bigIn,2);n.onprocessorerror=e=>wkDown(e);
+  WK.node=n;WK.ok=true;
+}
+// o processador travou (erro no áudio): volta tudo para o motor de nós sem ficar mudo
+function wkDown(e){
+  if(!WK.ok)return;WK.ok=false;console.warn('pad-sampler caiu: motor de nós',e);try{WK.node.disconnect();}catch(_){}
+  for(const [k,l] of [...active]){const r=l.filter(v=>!v.wk);if(r.length)active.set(k,r);else active.delete(k);}
+  for(const c of PRE.kits.values())c.pads.forEach((x,i)=>{if(x&&x.bufs.some(b=>b.wid))c.pads[i]=undefined;}); // refaz como AudioBuffer (até lá: ao vivo)
+  preKick(200);
+}
+// Float32Array -> worklet (transferido: a thread principal não guarda cópia). Devolve um "buffer" leve com o que o resto do código lê.
+function wkBuf(L,R,sr){const id=++WK.bid,n=L.length,h={wid:id,length:n,numberOfChannels:R?2:1,sampleRate:sr,duration:n/sr};WK.post([5,id,L,R],R?[L.buffer,R.buffer]:[L.buffer]);return h;} // (medidas ANTES de transferir: depois o array fica vazio)
+function preFree(e){if(e&&WK.ok)for(const b of e.bufs)if(b.wid)WK.post([6,b.wid]);}
+// sample do usuário: 1º toque pelo motor de nós (como antes) e, com a thread livre, uma cópia vai para o worklet (até 20 s, mono/estéreo)
+function wkSample(cu){
+  const b=cu.buffer;if(cu._wb===b)return cu._wid;
+  if(b.duration>20||b.numberOfChannels>2||b.sampleRate!==ctx.sampleRate||cu._wq===b)return 0;
+  cu._wq=b;preIdle().then(()=>{if(!WK.ok||cu.buffer!==b)return;
+    const L=b.getChannelData(0).slice(),R=b.numberOfChannels>1?b.getChannelData(1).slice():null,w=wkBuf(L,R,b.sampleRate);
+    cu._wid=w.wid;cu._wb=b;if(wkFR)wkFR.register(b,w.wid);});
+  return 0;
+}
+// faixa do pad no worklet: mesmos valores que stripOf/stripSet calculam para a faixa de nós
+function wkStrip(kit,i,cu,p){
+  const id=pid(kit,i);let s=WK.sv.get(id);if(!s){s={n:++WK.sn,v:null};WK.sv.set(id,s);}
+  s.rb=1+(cu?0:(p.rev||0))/.56;s.bb=cu?0:(p.big||0);s.hp=cu||!p.big?0:(p.bigHp||0);
+  wkStripSet(s,eqOf(id));return s.n;
+}
+function wkStripSet(s,e){
+  const w=[e.lo,e.mid,e.hi,e.vol/100,s.rb*e.rev/100,s.bb*e.rev/100,s.hp];
+  if(s.v&&w.every((x,k)=>x===s.v[k]))return; // nada mudou: nenhuma mensagem
+  WK.post([4,s.n,...w,s.v?0:1]);s.v=w; // 1ª vez: valor exato; depois: rampa de 30 ms (igual ao sm() da faixa de nós)
+}
 const PREDEP=['key','bpm','bar'];
 const PRE={kits:new Map(),maxKits:navigator.deviceMemory&&navigator.deviceMemory<=2?1:3,maxSec:10, // ~4–13 MB por kit; celular de ≤2 GB guarda só o kit atualbusy:false,timer:0,lastTap:-1e9,
   // próximo buffer do rodízio, se pronto e válido para o TOM/BPM/compasso atuais; senão null (= toca ao vivo)
@@ -1178,16 +1362,16 @@ function preTrim(b){
   for(const d of ch){let i=L-1;while(i>end&&!(Math.abs(d[i])>1e-4))i-=16;i=Math.min(L-1,i+16);while(i>end&&!(Math.abs(d[i])>1e-4))i--;if(i>end)end=i;
     for(let j=0;j<st;j++)if(Math.abs(d[j])>1e-5){st=j;break;}}
   end=Math.min(L,end+Math.round(sr*.01));if(end<=st)st=0;
-  const n=Math.max(1,end-st),nb=ctx.createBuffer(2,n,sr),fd=Math.min(n,Math.round(sr*.005));
-  for(let c=0;c<2;c++){const d=nb.getChannelData(c);d.set(ch[c].subarray(st,st+n));if(end<L)for(let j=0;j<fd;j++)d[n-1-j]*=j/fd;}
-  return nb;
+  const n=Math.max(1,end-st),wk=WK.ok,nb=wk?null:ctx.createBuffer(2,n,sr),fd=Math.min(n,Math.round(sr*.005)),wd=[];
+  for(let c=0;c<2;c++){const d=wk?new Float32Array(n):nb.getChannelData(c);d.set(ch[c].subarray(st,st+n));if(end<L)for(let j=0;j<fd;j++)d[n-1-j]*=j/fd;wd.push(d);}
+  return wk?wkBuf(wd[0],wd[1],sr):nb; // WORKLET: Float32Array transferidos para o pad-sampler
 }
 async function preDo(kit,i){
   const need=preNeed(kit,i);if(!need)return;
   const p=KITS[kit].pads[i];let c=PRE.kits.get(kit);
   if(!c){c={pads:[],used:performance.now()};PRE.kits.set(kit,c);}
   let e=c.pads[i];
-  if(need==='new')e=c.pads[i]={bufs:[],nv:1,rr:0,deps:null,len:e?e.len:0,live:false};
+  if(need==='new'){preFree(e);e=c.pads[i]={bufs:[],nv:1,rr:0,deps:null,len:e?e.len:0,live:false};}
   try{
     if(p.loop){e.live=true;return;} // loops ficam ao vivo
     const len=Math.min(PRE.maxSec,e.len||4); // 1ª vez: chute de 4 s (se a receita for mais longa, refaz abaixo com o tamanho certo)
@@ -1204,7 +1388,7 @@ async function preDo(kit,i){
 // próximo trabalho: kit atual primeiro (1ª versão de cada pad, depois as variações), depois próximo e anterior
 function preNext(){
   const n=KITS.length,want=[...new Set([S.kit,(S.kit+1)%n,(S.kit+n-1)%n])];
-  if(PRE.kits.size>PRE.maxKits){const old=[...PRE.kits].filter(([k])=>!want.includes(k)).sort((a,b)=>a[1].used-b[1].used);while(PRE.kits.size>PRE.maxKits&&old.length)PRE.kits.delete(old.shift()[0]);}
+  if(PRE.kits.size>PRE.maxKits){const old=[...PRE.kits].filter(([k])=>!want.includes(k)).sort((a,b)=>a[1].used-b[1].used);while(PRE.kits.size>PRE.maxKits&&old.length){const [k,c]=old.shift();c.pads.forEach(preFree);PRE.kits.delete(k);}}
   for(const k of want)for(const t of ['new','more'])for(let i=0;i<9;i++)if(preNeed(k,i)===t)return{kit:k,i};
   return null;
 }
@@ -1240,11 +1424,18 @@ function hit(i,vel){
   list=active.get(key)||[]; // stopKey (choke/grupo) pode ter apagado a lista
   if(list.length>=6)killVoice(list.shift(),.03);
   // LATÊNCIA: buffer pré-renderizado (ou sample) começa já no próximo bloco de áudio (sem +3 ms); a receita ao vivo mantém a folga
-  const pre=cu?null:PRE.get(kit,i);
+  let pre=cu?null:PRE.get(kit,i);if(pre&&pre.wid&&!WK.ok)pre=null;
   if(!pre&&!cu)preKick(350,false); // tocou ao vivo: garante que o pré-render deste pad vai acontecer
   const t=ctx.currentTime+(pre||cu?0:.003);
   stealOldest(t);
-  let v=null;REG=[];
+  let v=null;
+  const wb=pre?pre.wid||0:cu&&WK.ok?wkSample(cu):0; // WORKLET: id do buffer no pad-sampler (0 = motor de nós)
+  if(wb){
+    const lp=!!(cu&&cu.loop),id=++WK.vid;
+    WK.post([1,id,wb,wkStrip(kit,i,cu,p),vel*(cu?1:(p.vol??1)),t,lp?1:0]);
+    v={wk:id,srcs:[],t0:t,end:lp?Infinity:t+(cu?cu.buffer.duration:pre.duration)+.05};
+  }else{
+  REG=[];
   try{
     const st=stripOf(kit,i,cu,p),out=G(vel*(cu?1:(p.vol??1))); // faixa fixa do pad: EQ + envios (ver stripOf)
     v={out,srcs:REG,eq:st,tail:out,t0:t,end:t+1};
@@ -1258,8 +1449,9 @@ function hit(i,vel){
     v.end=t+dur;
   }catch(e){console.error(e);if(v)dropVoice(v);REG=null;return;}
   finally{REG=null;}
+  }
   list.push(v);active.set(key,list);
-  if(isFinite(v.end))v.timer=setTimeout(()=>{v.dead=true;unlist(key,v);dropVoice(v);},(v.end-t+(p&&p.big&&!cu?6:1))*1000);
+  if(isFinite(v.end))v.timer=setTimeout(()=>{v.dead=true;v.done=true;unlist(key,v);dropVoice(v);},(v.end-t+(p&&p.big&&!cu?6:1))*1000);
   if(loops)later('pads',renderPads);
   later('lcd',()=>lcdFlash(cu?cu.name:p.n,`PAD ${i+1} · VEL ${Math.round(vel*127)}${loops?' · LOOP':''}`));
 }
@@ -1740,6 +1932,7 @@ const ms1=v=>v.toFixed(1).replace('.',',')+' ms';
 const med=a=>{const b=[...a].sort((x,y)=>x-y);return b.length?b[b.length>>1]:0;};
 function plRender(){
   const tog=$('#plTog');tog.setAttribute('aria-pressed',String(S.stage));$('#plTogT').textContent='MODO PALCO: '+(S.stage?'LIGADO':'DESLIGADO');
+  {const e=$('#plEng'),w=S.engine!=='nodes';e.setAttribute('aria-pressed',String(w));$('#plEngT').textContent='MOTOR: '+(w?(WK.ok?'WORKLET (ATIVO)':(ctx?'WORKLET (INDISPONÍVEL AQUI: USANDO NÓS)':'WORKLET')):'NÓS');}
   const st={running:'RODANDO',suspended:'PAUSADO (toque num pad)',interrupted:'INTERROMPIDO (toque num pad)',closed:'FECHADO'};
   const wls={on:'LIGADA',off:'SOLTA (volta no próximo toque)',bloq:'BLOQUEADA AQUI (abra pelo app)',sem:'SEM SUPORTE NESTE NAVEGADOR','':'—'};
   const R=[];
@@ -1772,6 +1965,15 @@ function plClose(){if(pl.hidden)return;pl.hidden=true;clearInterval(plTi);plTi=0
 $('#stageBtn').addEventListener('click',e=>{plOpen();});
 $('#plX').addEventListener('click',plClose);
 $('#plTog').addEventListener('click',()=>stageSet(!S.stage));
+// troca de motor sem recarregar: NÓS desliga o worklet (wkDown já devolve tudo ao motor de nós);
+// WORKLET liga o processador e refaz o pré-render do kit dentro dele
+$('#plEng').addEventListener('click',async()=>{
+  if(S.engine!=='nodes'){S.engine='nodes';save();if(WK.ok)wkDown('troca manual');lcdFlash('MOTOR','NÓS',1100);plRender();return;}
+  S.engine='worklet';save();
+  if(ctx){try{await wkInit();}catch(e){}
+    if(WK.ok){for(const c of PRE.kits.values())c.pads.forEach((x,i)=>{c.pads[i]=undefined;});preKick(200);}}
+  lcdFlash('MOTOR',WK.ok||!ctx?'WORKLET':'WORKLET INDISPONÍVEL',1100);plRender();
+});
 pl.addEventListener('click',e=>{if(e.target===pl)plClose();});
 // teclado com o painel aberto: Esc fecha, Tab circula dentro; nada vaza pros atalhos dos pads
 document.addEventListener('keydown',e=>{if(pl.hidden)return;e.stopImmediatePropagation();

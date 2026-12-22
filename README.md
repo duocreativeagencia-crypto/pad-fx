@@ -168,6 +168,8 @@ Se aparecer **SAÍDA LENTA: FONE BLUETOOTH?**, o som está indo por um caminho m
 
 ---
 
+**Motor de áudio (WORKLET ou NÓS).** No painel do **PALCO** tem o botão **MOTOR**. O padrão é **WORKLET**: os sons tocam direto no processador de áudio do navegador e o toque fica mais leve. Se em algum celular ele falhar ou engasgar em rulos e flams, troque pra **NÓS** e compare. A escolha fica salva.
+
 ## Teclado (computador)
 
 `Q W E / A S D / Z X C` (ou o teclado numérico 7-9 / 4-6 / 1-3) tocam os pads. **Espaço** liga o metrônomo, **K** abre a lista de kits, **← →** trocam de kit e **Esc** para tudo. Com o cursor num controle do EQ, as setas mexem só nele.
