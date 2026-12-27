@@ -342,6 +342,7 @@ body.stage .meter{visibility:hidden}
     <div class="kbh"><span id="plT">MODO PALCO · LATÊNCIA</span><button type="button" class="kbx" id="plX" aria-label="Fechar">✕</button></div>
     <div class="plb">
       <button type="button" class="plt" id="plTog" aria-pressed="false"><i></i><span><span id="plTogT">MODO PALCO: DESLIGADO</span><small>Desliga medidor, brilhos, animações e o texto do visor a cada toque: o celular só cuida do som.</small></span></button>
+      <button type="button" class="plt" id="plLev" aria-pressed="false"><i></i><span><span id="plLevT">MODO LEVE: DESLIGADO</span><small>Tira o reverb pesado do caminho do toque: menos processamento no tablet, som mais seco.</small></span></button>
       <button type="button" class="plt" id="plEng" aria-pressed="false"><i></i><span><span id="plEngT">MOTOR: WORKLET</span><small>WORKLET toca direto no processador de áudio (toque mais leve). Se em algum celular falhar ou engasgar nos rulos, troque pra NÓS e compare.</small></span></button>
       <div><div class="plh">AGORA</div><dl class="pls" id="plS"></dl></div>
       <div><div class="plh">DICAS PRA TOCAR SEM ATRASO</div>
@@ -372,13 +373,13 @@ const KEYS=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 const rootOf=k=>130.81*Math.pow(2,k/12);
 
 /* ---------- estado ---------- */
-const S={kit:0,bpm:72,fx:{rev:true,dly:false,flt:true},k:{master:.8,delay:.35,click:.6,c1:.4,c2:.5},rev:2,bar:0,key:0,eq:{},engine:'nodes',engMig:0,padonly:false};
+const S={kit:0,bpm:72,fx:{rev:true,dly:false,flt:true},k:{master:.8,delay:.35,click:.6,c1:.4,c2:.5},rev:2,bar:0,key:0,eq:{},engine:'worklet',engMig:3,padonly:false,leve:false};
 try{const sv=JSON.parse(localStorage.getItem('padfx')||'{}');for(const k in sv){if(typeof sv[k]==='object'&&S[k]&&typeof S[k]==='object')Object.assign(S[k],sv[k]);else if(k in S)S[k]=sv[k];}}catch(e){}
 const save=()=>{try{localStorage.setItem('padfx',JSON.stringify(S));}catch(e){}};
 // WORKLET: motor do toque. 'worklet' (padrão) = 1 AudioWorkletNode fixo toca os sons pré-renderizados; 'nodes' = o motor de antes
 // (1 AudioBufferSourceNode por toque). Sem suporte a AudioWorklet (ou se o módulo não carregar) o app usa 'nodes' sozinho.
 // Trocar: abrir com ?motor=nodes ou ?motor=worklet (fica salvo).
-if(S.engMig!==2){S.engine='nodes';S.engMig=2;} // v7: travadas em tablet Android -> padrão volta pro motor de nós (o WORKLET continua no painel PALCO)
+if(S.engMig!==3){S.engine='worklet';S.engMig=3;} // v7: travadas em tablet Android -> padrão volta pro motor de nós (o WORKLET continua no painel PALCO)
 try{const m=new URLSearchParams(location.search).get('motor');if(m==='nodes'||m==='worklet')S.engine=m;}catch(e){}
 if(S.engine!=='worklet')S.engine='nodes';
 let edit=false,sel=-1,clickOn=false;
@@ -423,7 +424,7 @@ function makeIR(sec,{pre=.02,dark=false,lo=.8}={}){
   return IRC[ck]=b;
 }
 // nós extras do barramento de efeitos (filtro DJ duplo, retornos, delay pingue-pongue, crossfade do reverb)
-let fxBus,hpF,convIn,bigRet,delay2,fb2,dTone2;
+let fxBus,hpF,convIn,bigRet,delay2,fb2,dTone2,revHp,bigHp;
 function makeNoise(){const len=ctx.sampleRate*2,b=ctx.createBuffer(1,len,ctx.sampleRate),d=b.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;return b;}
 
 function initAudio(){
@@ -438,9 +439,9 @@ function initAudio(){
   dry=G(1);mix.connect(dry);dry.connect(fxBus);chain(fxBus,hpF,filter,masterG);
   // reverb de sala (CONTROL 1 = nível do retorno; cada pad manda pelo próprio envio em hit(), com o REVERB do EQ do pad)
   revIn=G(1);revSend=F('lowpass',11000,.6);revRet=G(.56);conv=ctx.createConvolver();conv.buffer=makeIR(REVTYPES[S.rev].s);convIn=G(1);
-  chain(revIn,F('highpass',140,.6),revSend,convIn,conv,revRet,fxBus); // passa-alta no envio: sala sem embolar o grave
+  revHp=F('highpass',140,.6);chain(revIn,revHp,revSend,convIn,conv,revRet,fxBus); // passa-alta no envio: sala sem embolar o grave
   // reverb gigante (cauda worship, longa e escura), parte do timbre; CONTROL 1 dosa e o botão REVERB fecha a entrada
-  bigIn=G(1);bigConv=ctx.createConvolver();bigConv.buffer=makeIR(4,{pre:.035,dark:true,lo:.9});bigRet=G(1);chain(bigIn,F('highpass',40,.6),bigConv,F('lowpass',7000,.6),bigRet,fxBus);
+  bigIn=G(1);bigHp=F('highpass',40,.6);bigConv=ctx.createConvolver();bigConv.buffer=makeIR(4,{pre:.035,dark:true,lo:.9});bigRet=G(1);chain(bigIn,bigHp,bigConv,F('lowpass',7000,.6),bigRet,fxBus);
   // delay pingue-pongue (esquerda/direita) no tempo do BPM, repetições cada vez mais escuras
   dlySend=G(0);delay=ctx.createDelay(2.5);delay2=ctx.createDelay(2.5);fb=G(.35);fb2=G(.35);dTone=F('lowpass',3800,.5);dTone2=F('lowpass',3800,.5);
   const dIn=F('highpass',150,.6);dIn.channelCount=1;dIn.channelCountMode='explicit';const dM=ctx.createChannelMerger(2),dRet=G(.8);
@@ -500,18 +501,25 @@ function duckTails(){
       for(const n of new Set([oi,convIn]))try{revSend.disconnect(n);}catch(e){}
       try{bigIn.disconnect();ob.disconnect();}catch(e){}
       conv=ctx.createConvolver();conv.buffer=makeIR(REVTYPES[S.rev].s);convIn=G(1);chain(revSend,convIn,conv,revRet);
-      bigConv=ctx.createConvolver();bigConv.buffer=makeIR(4,{pre:.035,dark:true,lo:.9});chain(bigIn,F('highpass',40,.6),bigConv,F('lowpass',7000,.6),bigRet);
+      bigHp=F('highpass',40,.6);bigConv=ctx.createConvolver();bigConv.buffer=makeIR(4,{pre:.035,dark:true,lo:.9});chain(bigIn,bigHp,bigConv,F('lowpass',7000,.6),bigRet);
       applyAll();const n=ctx.currentTime;[dlySend.gain,fb.gain,fb2.gain].forEach(p=>{p.cancelScheduledValues(n);p.setValueAtTime(0,n);}); // reverb volta; delay ainda mudo
     }catch(e){console.error(e);}
   },300);
   duckT2=setTimeout(()=>{try{[dTone.frequency,dTone2.frequency].forEach(p=>{p.cancelScheduledValues(ctx.currentTime);p.setTargetAtTime(3800,ctx.currentTime,.02);});applyAll();}catch(e){console.error(e);}},
     Math.max(400,(clamp(60/S.bpm*.75,.05,2.4)+.35)*1000));
 }
+// MODO LEVE: tira os envios de sala e de catedral do caminho do toque (o convolver para de processar)
+function applyLeve(){
+  if(!ctx||!bigIn||!revIn||!bigHp||!revHp)return;
+  try{bigIn.disconnect(bigHp);}catch(e){}
+  try{revIn.disconnect(revHp);}catch(e){}
+  if(!S.leve){try{revIn.connect(revHp);}catch(e){}try{bigIn.connect(bigHp);}catch(e){}}
+}
 function applyAll(){
   if(!ctx)return;const k=S.k;
   sm(masterG.gain,k.master*k.master*1.1);
   // REVERB liga/desliga na ENTRADA (a cauda que já soa termina natural); CONTROL 1 dosa o RETORNO (resposta na hora)
-  sm(revIn.gain,S.fx.rev?1:0);sm(bigIn.gain,S.fx.rev?1:0);
+  sm(revIn.gain,S.fx.rev?1:0);sm(bigIn.gain,S.fx.rev?1:0);applyLeve();
   sm(revRet.gain,k.c1*1.4);sm(bigRet.gain,k.c1<=.4?.35+.65*k.c1/.4:1+(k.c1-.4));
   // DELAY: envio, realimentação segura (< 0,7) e tempo no BPM (colcheia pontuada)
   const dt=clamp(60/S.bpm*.75,.05,2.4),f=Math.min(.68,.2+k.delay*.42);
@@ -1970,6 +1978,7 @@ const ms1=v=>v.toFixed(1).replace('.',',')+' ms';
 const med=a=>{const b=[...a].sort((x,y)=>x-y);return b.length?b[b.length>>1]:0;};
 function plRender(){
   const tog=$('#plTog');tog.setAttribute('aria-pressed',String(S.stage));$('#plTogT').textContent='MODO PALCO: '+(S.stage?'LIGADO':'DESLIGADO');
+  {const l=$('#plLev');l.setAttribute('aria-pressed',String(S.leve));$('#plLevT').textContent='MODO LEVE: '+(S.leve?'LIGADO':'DESLIGADO');}
   {const e=$('#plEng'),w=S.engine!=='nodes';e.setAttribute('aria-pressed',String(w));$('#plEngT').textContent='MOTOR: '+(w?(WK.ok?'WORKLET (ATIVO)':(ctx?'WORKLET (INDISPONÍVEL AQUI: USANDO NÓS)':'WORKLET')):'NÓS');}
   const st={running:'RODANDO',suspended:'PAUSADO (toque num pad)',interrupted:'INTERROMPIDO (toque num pad)',closed:'FECHADO'};
   const wls={on:'LIGADA',off:'SOLTA (volta no próximo toque)',bloq:'BLOQUEADA AQUI (abra pelo app)',sem:'SEM SUPORTE NESTE NAVEGADOR','':'—'};
@@ -2012,6 +2021,7 @@ $('#plEng').addEventListener('click',async()=>{
     if(WK.ok){for(const c of PRE.kits.values())c.pads.forEach((x,i)=>{c.pads[i]=undefined;});preKick(200);}}
   lcdFlash('MOTOR',WK.ok||!ctx?'WORKLET':'WORKLET INDISPONÍVEL',1100);plRender();
 });
+$('#plLev').addEventListener('click',()=>{S.leve=!S.leve;save();applyAll();lcdFlash('MODO LEVE',S.leve?'LIGADO':'DESLIGADO',1100);plRender();});
 pl.addEventListener('click',e=>{if(e.target===pl)plClose();});
 // teclado com o painel aberto: Esc fecha, Tab circula dentro; nada vaza pros atalhos dos pads
 document.addEventListener('keydown',e=>{if(pl.hidden)return;e.stopImmediatePropagation();
