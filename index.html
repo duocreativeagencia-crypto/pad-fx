@@ -440,7 +440,7 @@ function initAudio(){
   revIn=G(1);revSend=F('lowpass',11000,.6);revRet=G(.56);conv=ctx.createConvolver();conv.buffer=makeIR(REVTYPES[S.rev].s);convIn=G(1);
   chain(revIn,F('highpass',140,.6),revSend,convIn,conv,revRet,fxBus); // passa-alta no envio: sala sem embolar o grave
   // reverb gigante (cauda worship, longa e escura), parte do timbre; CONTROL 1 dosa e o botão REVERB fecha a entrada
-  bigIn=G(1);bigConv=ctx.createConvolver();bigConv.buffer=makeIR(6.5,{pre:.035,dark:true,lo:.9});bigRet=G(1);chain(bigIn,F('highpass',40,.6),bigConv,F('lowpass',7000,.6),bigRet,fxBus);
+  bigIn=G(1);bigConv=ctx.createConvolver();bigConv.buffer=makeIR(4,{pre:.035,dark:true,lo:.9});bigRet=G(1);chain(bigIn,F('highpass',40,.6),bigConv,F('lowpass',7000,.6),bigRet,fxBus);
   // delay pingue-pongue (esquerda/direita) no tempo do BPM, repetições cada vez mais escuras
   dlySend=G(0);delay=ctx.createDelay(2.5);delay2=ctx.createDelay(2.5);fb=G(.35);fb2=G(.35);dTone=F('lowpass',3800,.5);dTone2=F('lowpass',3800,.5);
   const dIn=F('highpass',150,.6);dIn.channelCount=1;dIn.channelCountMode='explicit';const dM=ctx.createChannelMerger(2),dRet=G(.8);
@@ -500,7 +500,7 @@ function duckTails(){
       for(const n of new Set([oi,convIn]))try{revSend.disconnect(n);}catch(e){}
       try{bigIn.disconnect();ob.disconnect();}catch(e){}
       conv=ctx.createConvolver();conv.buffer=makeIR(REVTYPES[S.rev].s);convIn=G(1);chain(revSend,convIn,conv,revRet);
-      bigConv=ctx.createConvolver();bigConv.buffer=makeIR(6.5,{pre:.035,dark:true,lo:.9});chain(bigIn,F('highpass',40,.6),bigConv,F('lowpass',7000,.6),bigRet);
+      bigConv=ctx.createConvolver();bigConv.buffer=makeIR(4,{pre:.035,dark:true,lo:.9});chain(bigIn,F('highpass',40,.6),bigConv,F('lowpass',7000,.6),bigRet);
       applyAll();const n=ctx.currentTime;[dlySend.gain,fb.gain,fb2.gain].forEach(p=>{p.cancelScheduledValues(n);p.setValueAtTime(0,n);}); // reverb volta; delay ainda mudo
     }catch(e){console.error(e);}
   },300);
